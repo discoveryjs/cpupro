@@ -39,14 +39,14 @@ test('a population event count includes zero-weight events within ranges and acc
 test.each([
     {
         name: 'a viewport around the line',
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         intersecting: [0, 0, 1, 2, 2, 0, 0, 0, 0, 0],
         starts: [0, 0, 1, 1, 1, 0, 0, 0, 0, 0]
     },
     {
         name: 'a narrow viewport',
-        scopeViewport: { start: 130, end: 140 },
+        viewport: { start: 130, end: 140 },
         count: 2,
         intersecting: [1, 1],
         starts: [0, 1]
@@ -54,7 +54,7 @@ test.each([
 ])('sample counters of $name count intersecting events per bin and visible event starts once', async row => {
     // Events at 125–135, 135–145 and 145–150
     const { breakdown } = await createLineFixture({ origin: 125 });
-    const context = scopeContext(breakdown, row.scopeViewport);
+    const context = scopeContext(breakdown, row.viewport);
 
     const assertCounts = () => {
         assert.deepEqual(Array.from(methods.countSamples.call({ context }, row.count)), row.intersecting);
@@ -70,42 +70,42 @@ test.each([
 test.each([
     {
         name: 'the line',
-        scopeViewport: { start: 125, end: 150 },
+        viewport: { start: 125, end: 150 },
         ranges: null,
         accepts: null,
         expected: 3
     },
     {
         name: 'a segment within an event',
-        scopeViewport: { start: 127, end: 133 },
+        viewport: { start: 127, end: 133 },
         ranges: null,
         accepts: null,
         expected: 1
     },
     {
         name: 'a segment between event edges',
-        scopeViewport: { start: 135, end: 145 },
+        viewport: { start: 135, end: 145 },
         ranges: null,
         accepts: null,
         expected: 1
     },
     {
         name: 'a segment intersecting less than a unit of an event',
-        scopeViewport: { start: 134.5, end: 140 },
+        viewport: { start: 134.5, end: 140 },
         ranges: null,
         accepts: null,
         expected: 2
     },
     {
         name: 'a segment over window ranges',
-        scopeViewport: { start: 125, end: 150 },
+        viewport: { start: 125, end: 150 },
         ranges: [{ start: 0, end: 12 }],
         accepts: null,
         expected: 2
     },
     {
         name: 'a segment with a sample filter',
-        scopeViewport: { start: 125, end: 150 },
+        viewport: { start: 125, end: 150 },
         ranges: null,
         accepts: [1, 0],
         expected: 2
@@ -114,7 +114,7 @@ test.each([
     // Events at 125–135 (sample 0), 135–145 (sample 1) and 145–150 (sample 0)
     const { breakdown } = await createLineFixture({ origin: 125 });
     const window = breakdown.populationWindow;
-    const context = scopeContext(breakdown, row.scopeViewport);
+    const context = scopeContext(breakdown, row.viewport);
 
     window.setRanges(row.ranges);
     window.filter.set({

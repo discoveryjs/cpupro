@@ -52,7 +52,7 @@ test('the built model loads and queries a local profile in Node', async () => {
     try {
         await model.loadDataFromFile(filename);
 
-        const entries = await model.queryChain('scopeBreakdown().callFrames.all.dict.entries[:2]');
+        const entries = await model.queryChain('#.scope.breakdown.callFrames.all.dict.entries[:2]');
 
         assert.equal(entries.length, 2);
         assert.ok(entries[0].entry);

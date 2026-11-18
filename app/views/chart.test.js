@@ -4,6 +4,7 @@ import { setRangeCoverage } from './misc/range-coverage.js';
 import { resolveScopeProfileLine } from '../jora/profile.js';
 import { lineZoom, subscribeLineZoom } from '../jora/viewport.js';
 import { createLineFixture } from '../../test/fixtures/profile.js';
+import { scopeContext } from '../../test/fixtures/lines.js';
 import { min, max } from '../prepare/misc/utils.js';
 import { chartPointAt, chartScaleY, drawChart } from './chart/index.js';
 import usage from './chart.usage.js';
@@ -520,7 +521,7 @@ test.each([
 
 test('without zoom the range of minX and maxX is displayed and the line zoom is not followed', async () => {
     const line = await createLine();
-    const view = renderView({ minX: 100, maxX: 200, points: [[120, 10]] }, null, { scopeLine: line });
+    const view = renderView({ minX: 100, maxX: 200, points: [[120, 10]] }, null, scopeContext(line.breakdowns[0]));
 
     line.zoom.selection.setRange(110, 160);
     view.show(100);
@@ -539,7 +540,7 @@ test('with zoom the line zoom is displayed, the coverage is over it', async () =
         zoom: true,
         points: [[120, 10], [180, 20]]
     };
-    const view = renderView(config, null, { scopeLine: line });
+    const view = renderView(config, null, scopeContext(line.breakdowns[0]));
 
     line.zoom.selection.setRange(130, 180);
     assert.deepEqual(rangeCoverage(view.element), [0.2, 0]);
@@ -551,7 +552,7 @@ test('with zoom the line zoom is displayed, the coverage is over it', async () =
 
 test('with zoom a zoom change before the canvas is sized schedules no draw', async () => {
     const line = await createLine();
-    const view = renderView({ zoom: true, points: [[120, 10]] }, null, { scopeLine: line });
+    const view = renderView({ zoom: true, points: [[120, 10]] }, null, scopeContext(line.breakdowns[0]));
 
     view.destroyEl.onConnect();
     line.zoom.selection.setRange(110, 160);
@@ -567,7 +568,7 @@ test('with zoom changes of the line zoom are drawn once on the next frame', asyn
         zoom: true,
         points: [[120, 10]]
     };
-    const view = renderView(config, null, { scopeLine: line });
+    const view = renderView(config, null, scopeContext(line.breakdowns[0]));
 
     view.show(100);
     line.zoom.selection.setRange(150, 200);
@@ -582,7 +583,7 @@ test('with zoom changes of the line zoom are drawn once on the next frame', asyn
 
 test('with zoom the line viewport is displayed without a zoom request', async () => {
     const line = await createLine();
-    const view = renderView({ zoom: true, points: [[120, 10]] }, null, { scopeLine: line });
+    const view = renderView({ zoom: true, points: [[120, 10]] }, null, scopeContext(line.breakdowns[0]));
 
     view.show(100);
     line.viewport.selection.setRange(130, 170);
@@ -593,7 +594,7 @@ test('with zoom the line viewport is displayed without a zoom request', async ()
 
 test('a resize draws at once instead of a scheduled draw', async () => {
     const line = await createLine();
-    const view = renderView({ zoom: true, points: [[120, 10]] }, null, { scopeLine: line });
+    const view = renderView({ zoom: true, points: [[120, 10]] }, null, scopeContext(line.breakdowns[0]));
 
     view.show(100);
     line.zoom.selection.setRange(140, 190);
@@ -605,7 +606,7 @@ test('a resize draws at once instead of a scheduled draw', async () => {
 
 test('destruction stops observing and following the zoom, cancels a draw and destroys the tooltip', async () => {
     const line = await createLine();
-    const view = renderView({ zoom: true, points: [[120, 10]] }, null, { scopeLine: line });
+    const view = renderView({ zoom: true, points: [[120, 10]] }, null, scopeContext(line.breakdowns[0]));
 
     view.show(100);
     line.zoom.selection.setRange(140, 190);
@@ -717,7 +718,7 @@ test('as the zoom moves a hovered point outside, the crossing of the edge is mar
         height: 100,
         points: [[120, 10], [180, 20]]
     };
-    const view = renderView(config, null, { scopeLine: line });
+    const view = renderView(config, null, scopeContext(line.breakdowns[0]));
 
     line.zoom.selection.setRange(115, 165);
     view.show(1000);

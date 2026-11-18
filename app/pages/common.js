@@ -39,7 +39,7 @@ export const callFramesCol = (data, moduleCol = false) => ({
         {
             view: 'table',
             data: `
-                zip(=> entry, scopeProfile().codesByCallFrame, => callFrame)
+                zip(=> entry, #.scope.profile.codesByCallFrame, => callFrame)
                 .({
                     selfValue: left.selfValue,
                     nestedValue: left.nestedValue,

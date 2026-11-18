@@ -42,7 +42,7 @@ export const histAllocationLifespan = withViewportAttributeTotals('allocationLif
     rulerDetails: {
         view: 'block',
         className: 'details-section',
-        context: '{ ...#, scopeViewport: #.detail }',
+        context: '{ ...#, scope({ viewport: #.detail }) }',
         data: `
             $rows: "allocationLifespan".binAllocationAttribute(1).[value];
             $total: $rows.sum(=>value);

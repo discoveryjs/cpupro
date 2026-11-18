@@ -15,7 +15,7 @@ function hintPercent(metric) {
         data: '{ ..., metric: "' + metric + '" }',
         source: '#### {{metric.metricName()}}, %\n\n' +
             'Represents the proportion of the total duration of a profiling session.\n\n' +
-            '`100%` × `{{filtered[metric] | unit()}}` ⁄ `{{scopeLine().axisTotal | unit()}}` = `{{filtered[metric] | totalMetricPercent(2)}}`'
+            '`100%` × `{{filtered[metric] | unit()}}` ⁄ `{{#.scope.line.axisTotal | unit()}}` = `{{filtered[metric] | totalMetricPercent(2)}}`'
     };
 }
 

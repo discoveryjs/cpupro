@@ -4,7 +4,7 @@ const { withLineWindow, withLineWindowValue, lineWindowHistogram } = require('./
 // Bins are computed for a window of the line viewport, the views showing them follow its changes
 discovery.view.define('subject-with-nested-timeline', withLineWindow({
     data: `
-        $scopeBreakdown: scopeBreakdown();
+        $scopeBreakdown: #.scope.breakdown;
         $scopeLine: $scopeBreakdown.line;
         $subject;
         $tree;
@@ -24,7 +24,7 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
         }
     `,
     content: withLineWindowValue('subjectBins', `
-        $viewport: scopeViewport();
+        $viewport: #.scope.viewport;
         $binCount: #.binCount;
         $binSize: ($viewport.end - $viewport.start) / $binCount;
         $totalValueBins: subtree.mask.binCallsFromMask($binCount, scopeBreakdown);
@@ -105,7 +105,7 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
                     $totalValue: profile.timeline.axisTotal;
                     $axisStart: scopeLine.axisStart;
                     $type: subject.marker().type;
-                    $viewport: scopeViewport();
+                    $viewport: #.scope.viewport;
                     $step: ($viewport.end - $viewport.start) / #.binCount;
 
                     profile

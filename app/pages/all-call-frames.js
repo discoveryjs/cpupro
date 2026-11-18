@@ -6,9 +6,8 @@ const experimentalFeatures = false;
 discovery.page.define('call-frames', [
     {
         view: 'context',
-        context: '{ ...#, scopeProfile: #.primaryProfile }',
         data: `
-            scopeBreakdown() | callFrames.filtered.dict.entries
+            #.scope.breakdown | callFrames.filtered.dict.entries
                 .zip(=> entry, line.profile.codesByCallFrame, => callFrame)
                 .({
                     $entry: left.entry;
@@ -36,7 +35,7 @@ discovery.page.define('call-frames', [
             data: '.[name ~= #.filter]',
             content: {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeBreakdown().callFrames.filtered.dict',
+                metrics: '=#.scope.breakdown.callFrames.filtered.dict',
                 debounce: true,
                 content: {
                     view: 'context',

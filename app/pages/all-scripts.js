@@ -20,7 +20,6 @@ const unicodeCharacters = {
 
 discovery.page.define('scripts', {
     view: 'context',
-    context: '{ ...#, scopeProfile: #.primaryProfile }',
     modifiers: [
         allPageHeader([
             'h1:"All scripts"',
@@ -34,7 +33,7 @@ discovery.page.define('scripts', {
         // scripts of the thread, with the original scripts of their source maps when included; scripts are parsed
         // on demand, only those that are listed and not parsed yet
         data: `
-            $entries: (scopeProfile().thread.scripts or []).[script];
+            $entries: (#.scope.profile.thread.scripts or []).[script];
             $originals: #.originals
                 ? $entries.script.originals.({ script: $, compilation: null })
                 : [];
@@ -46,7 +45,7 @@ discovery.page.define('scripts', {
         content: {
             view: 'context',
             data: `
-                $thread: scopeProfile().thread;
+                $thread: #.scope.profile.thread;
                 $hasEvents: $thread.compilations.size() > 0;
                 $.(script.scriptSourceSummary(compilation, $hasEvents))
                     .[no #.utfOnly or bytesPerChar > 1]

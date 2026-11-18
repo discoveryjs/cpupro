@@ -21,15 +21,9 @@ discovery.view.define('scope', function(el, config, data, context) {
         const missing = missingScopeElement(scope, requires);
 
         if (missing === null) {
-            // Migration adapter: views and Jora methods resolving the scope through the flat fields
-            // (resolveScope* of jora/profile.ts and their callers) get the scope of the view in them;
-            // it goes once they read `#.scope`
             return this.render(el, content, data, {
                 ...context,
-                scope,
-                scopeProfile: scope.profile,
-                scopeLine: scope.line,
-                scopeBreakdown: scope.breakdown
+                scope
             });
         }
 

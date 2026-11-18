@@ -1,6 +1,6 @@
 export const populationFilter = {
     view: 'population-filter',
-    data: 'scopeBreakdown()',
+    data: '#.scope.breakdown',
     filters: '=line.filters.attributeFilters().[is setAttributeFilter]',
     options: '=$breakdown: $; => $breakdown.filterOptions($)',
     optionTotals: '=$breakdown: $; => $breakdown.filterOptionTotals($)',

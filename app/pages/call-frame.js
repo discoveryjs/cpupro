@@ -169,7 +169,7 @@ const pageContent = [
         content: [
             {
                 view: 'code-hotness-icon',
-                data: 'scopeProfile().codesByCallFrame[=> callFrame = @]',
+                data: '#.scope.profile.codesByCallFrame[=> callFrame = @]',
                 whenData: 'hotness in ["hot", "warm"]',
                 tier: '=topTier'
             },
@@ -193,15 +193,15 @@ const pageContent = [
 
     {
         view: 'subject-with-nested-timeline',
-        data: '{ subject: @, tree: scopeBreakdown().callFrames.all.nodes }'
+        data: '{ subject: @, tree: #.scope.breakdown.callFrames.all.nodes }'
     },
 
     {
         view: 'update-on-line-metrics-changes',
-        metrics: '=scopeBreakdown().callFrames.filtered.dict',
+        metrics: '=#.scope.breakdown.callFrames.filtered.dict',
         content: `page-indicator-metrics:{
-            full: scopeBreakdown().callFrames.all.dict.entries[=>entry = @],
-            filtered: scopeBreakdown().callFrames.filtered.dict.entries[=>entry = @]
+            full: #.scope.breakdown.callFrames.all.dict.entries[=>entry = @],
+            filtered: #.scope.breakdown.callFrames.filtered.dict.entries[=>entry = @]
         }`
     },
 
@@ -209,7 +209,7 @@ const pageContent = [
         view: 'expand',
         when: 'primaryLine().type = "timeline"',
         className: 'trigger-outside call-frame-codes',
-        data: 'scopeProfile().codesByCallFrame[=> callFrame = @].codes',
+        data: '#.scope.profile.codesByCallFrame[=> callFrame = @].codes',
         ...sessionExpandState('callframe-codes', true, '$'),
         header: [
             'text:"Codes"',
@@ -227,18 +227,18 @@ const pageContent = [
 
     {
         view: 'expand',
-        when: 'scopeLine("memline") | lineAttribute("allocationType") and lineAttribute("allocationLifespan")',
+        when: '#.scope.line | lineAttribute("allocationType") and lineAttribute("allocationLifespan")',
         className: 'trigger-outside',
-        data: '{ callFrame: @, matrix: scopeBreakdown() | callFrames.all.nodes.allocationsMatrix(population, @) }',
+        data: '{ callFrame: @, matrix: #.scope.breakdown | callFrames.all.nodes.allocationsMatrix(population, @) }',
         ...sessionExpandState('callframe-allocations-matrix', false, '$'),
         header: 'text:"Allocation types"',
         content: {
             view: 'update-on-line-metrics-changes',
-            metrics: '=scopeBreakdown().callFrames.filtered.dict',
+            metrics: '=#.scope.breakdown.callFrames.filtered.dict',
             content: {
                 view: 'allocation-samples-matrix',
                 data: `
-                    $filtered: scopeBreakdown() | callFrames.filtered.nodes.allocationsMatrix(
+                    $filtered: #.scope.breakdown | callFrames.filtered.nodes.allocationsMatrix(
                         populationFiltered,
                         @.callFrame
                     );
@@ -276,11 +276,11 @@ const pageContent = [
             { view: 'block', className: 'text-divider' },
             {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeBreakdown().callFrames.filtered.dict',
-                content: 'metric:scopeBreakdown().callFrames.filtered.dict.entries[=>entry=@].nestedValue'
+                metrics: '=#.scope.breakdown.callFrames.filtered.dict',
+                content: 'metric:#.scope.breakdown.callFrames.filtered.dict.entries[=>entry=@].nestedValue'
             }
         ],
-        content: `nested-timings-tree:scopeBreakdown() | {
+        content: `nested-timings-tree:#.scope.breakdown | {
             subject: @,
             tree: callFrames.tree,
             metrics: callFrames.filtered.dict
@@ -314,7 +314,7 @@ const pageContent = [
                 ],
                 content: {
                     view: 'update-on-line-metrics-changes',
-                    metrics: '=scopeBreakdown().callFrames.filtered.dict',
+                    metrics: '=#.scope.breakdown.callFrames.filtered.dict',
                     debounce: 50,
                     content: {
                         view: 'hstack',
@@ -341,7 +341,7 @@ const pageContent = [
     {
         view: 'flamechart-expand',
         ...sessionExpandState('callframe-flame-graphs', true),
-        tree: '=scopeBreakdown().callFrames.tree',
+        tree: '=#.scope.breakdown.callFrames.tree',
         subsetTreeValues: '=#.subsetTreeValues'
     },
 
@@ -350,8 +350,7 @@ const pageContent = [
 
 discovery.page.define('call-frame', {
     view: 'switch',
-    context: '{ ...#, scopeProfile: #.primaryProfile, scopeLine: #.scopeProfile.primaryLine() }',
-    data: 'scopeBreakdown().callFrames.all.dict.dictionary[=>id = +#.id]',
+    data: '#.scope.breakdown.callFrames.all.dict.dictionary[=>id = +#.id]',
     content: [
         { when: 'no $', content: {
             view: 'alert-warning',

@@ -16,7 +16,7 @@ import { histAllocationCodeType } from './hist-allocation-code-type.js';
 import { viewportShare } from './scope-values.js';
 import { categoriesFractionBars } from './categories-fraction-bar.js';
 import { evaluateModule } from '../../../test/helpers/evaluate-module.js';
-import { createRootScope } from '../../jora/scope.js';
+import { createRootScope, deriveScope } from '../../jora/scope.js';
 import { findView, findViews, lineMetricsValueContext } from '../../../test/helpers/view-config.js';
 import * as lineWindow from '../../views/misc/line-window.js';
 import { dictEntries } from '../../../test/fixtures/lines.js';
@@ -49,13 +49,31 @@ const [, gcEvents, timeCharts] = section.content;
 // The context of the page for the timeline of its primary profile among the profiles of a loaded recording
 function pageContext(profile, profiles = [profile]) {
     const session = joinSession(profiles);
+    const breakdownKind = profile.timeline?.breakdowns[0].kind ?? null;
 
     return {
         primaryProfile: profile,
         primaryLineType: 'timeline',
-        scope: createRootScope([session], profile, 'timeline', null),
+        scope: createRootScope([session], profile, 'timeline', breakdownKind),
         data: { profiles }
     };
+}
+
+// The context of the page for the first breakdown of a line of its primary profile
+function lineContext(profile, line) {
+    const context = pageContext(profile);
+
+    return {
+        ...context,
+        scope: deriveScope(context.scope, { breakdown: line.breakdowns[0] })
+    };
+}
+
+// A scope of values shaped for a query, which are no owners of data
+const emptyScope = createRootScope([], null, null, null);
+
+function shapedScope(patch) {
+    return deriveScope(emptyScope, patch);
 }
 
 // A profile of 4 allocations of 16, 32, 48 and 64 bytes on samples [0, 1, 1, 2] of a timeline of 3 samples over 10-40
@@ -83,7 +101,10 @@ test.each([
     line.zoom.selection.setRanges(zoom);
 
     assert.equal(propQuery(timeline.metrics)(profile, parent), line.breakdowns[0].populationWindow);
-    assert.deepEqual(lineMetricsValueContext(timeline, profile, parent, query).lineWindow.value, { ...parent, scopeViewport: window, binCount });
+    const { value } = lineMetricsValueContext(timeline, profile, parent, query).lineWindow;
+
+    assert.deepEqual(value.scope.viewport, window);
+    assert.equal(value.binCount, binCount);
 });
 
 test('category histograms place the bins of the line window over it', async () => {
@@ -139,7 +160,7 @@ test.each([
     // The context line-ruler gives details of the grid of the line window
     const details = query(ruler.details.context)(panel, {
         ...context,
-        scopeViewport: context.lineWindow.value.scopeViewport,
+        scope: context.lineWindow.value.scope,
         binCount: context.lineWindow.value.binCount,
         detail: { start, end },
         timeStart: start - 1000,
@@ -169,8 +190,7 @@ test('ruler details show used heap sizes of the range with values interpolated a
         { tm: 30, value: 500, event: null }
     ] }];
     const data = query(usedHeap.data)(null, {
-        scopeProfile: { thread: { counters } },
-        scopeViewport: { start: 0, end: 40 },
+        scope: shapedScope({ profile: { thread: { counters } }, viewport: { start: 0, end: 40 } }),
         timeStart: 5,
         timeEnd: 25
     });
@@ -189,15 +209,15 @@ test('ruler details show used heap sizes of the range with values interpolated a
     ]);
 });
 
-const heapSection = { config: findView(histHeapTotal, { view: 'expand' }), data: { revision: 1 }, context: { scopeLine: 'heap-line' } };
-const codesSection = { config: histCodes.content, data: { revision: 2 }, context: { scopeLine: 'code-line' } };
+const heapSection = { config: findView(histHeapTotal, { view: 'expand' }), data: { revision: 1 }, context: { section: 'heap' } };
+const codesSection = { config: histCodes.content, data: { revision: 2 }, context: { section: 'codes' } };
 const plainView = { config: {}, data: null, context: {} };
 const rulerContext = {
     ruler: { selection: null },
     detail: { start: 20, end: 30 },
     binStart: 2,
     binEnd: 3,
-    scopeLine: 'parent-line'
+    section: 'parent'
 };
 
 test.each([
@@ -241,7 +261,7 @@ test.each([
         categoryEntry('npm', 50, 0),
         categoryEntry('script', 40, 40)
     ] } } } };
-    const panel = query(timeline.data)(null, { scopeBreakdown: breakdown });
+    const panel = query(timeline.data)(null, { scope: shapedScope({ breakdown }) });
 
     assert.deepEqual(panel.samples.map(row => [row.category.name, row.totalValue]), expected.map(name => [name, 100]));
 });
@@ -279,14 +299,14 @@ test('fraction bars order the viewport totals of categories by their self values
     const [script, gc, npm] = [{ name: 'script' }, { name: 'gc' }, { name: 'npm' }];
     const totals = [{ entry: script, value: 15 }, { entry: gc, value: 5 }, { entry: npm, value: 0 }];
     const barsQuery = jora.setup({ methods: { ...queryMethods, dimensionSampleTotals: () => totals } });
-    const breakdown = { categories: { all: { dict: { entries: [
+    const breakdown = { line: { type: 'timeline' }, categories: { all: { dict: { entries: [
         { entry: script, selfValue: 40 },
         { entry: gc, selfValue: 10 },
         { entry: { name: 'idle' }, selfValue: 0 },
         { entry: npm, selfValue: 50 }
     ] } } } };
 
-    assert.deepEqual(barsQuery(categoriesFractionBars.content.data)(null, { scopeBreakdown: breakdown }), [
+    assert.deepEqual(barsQuery(categoriesFractionBars.content.data)(null, { scope: shapedScope({ breakdown }) }), [
         { text: 'npm', color: methods.color('npm'), value: 0, total: 20 },
         { text: 'script', color: methods.color('script'), value: 15, total: 20 },
         { text: 'gc', color: methods.color('gc'), value: 5, total: 20 }
@@ -329,7 +349,6 @@ test.each([
 ])('heap totals and used heap stats follow %s', async (_, viewport, zoom, window, heapTotals, usedHeap) => {
     const { profile } = await createProfileFixture({ cpuOnly: true });
     const line = profile.timeline!;
-    const context = { ...pageContext(profile), scopeLine: line };
 
     profile.heap = {
         available: 1000,
@@ -348,6 +367,9 @@ test.each([
     line.viewport.selection.setRanges(viewport);
     line.zoom.selection.setRanges(zoom);
 
+    // The scope is of the profile on its thread with counters
+    const context = pageContext(profile);
+
     assert.deepEqual(methods.lineWindow(line), window);
     assert.equal(propQuery(histHeapTotal.metrics)(null, context), line.viewport);
     assert.equal(propQuery(chartUsedHeap.metrics)(null, context), line.viewport);
@@ -363,14 +385,17 @@ test('the used heap scale covers used sizes above the total size', async () => {
         { name: 'total-heap-size', values: [{ tm: 0, value: 400, event: null }, { tm: 20, value: 600, event: null }] }
     ] } as typeof profile.thread;
 
-    assert.equal(lineMetricsValueContext(chartUsedHeap, null, { ...pageContext(profile), scopeLine: profile.timeline }, query).usedHeapScope.value.maxY, 700);
+    assert.equal(lineMetricsValueContext(chartUsedHeap, null, pageContext(profile), query).usedHeapScope.value.maxY, 700);
 });
 
 test('the used heap chart is scaled to the stats of the viewport and labels them', () => {
     const value = { min: 100, max: 500, maxY: 600, up: 500, down: 100 };
     const chart = findView(chartUsedHeap, { view: 'cpupro-chart' });
     const [range, changes] = findViews(chartUsedHeap, { view: 'labeled-value-list' });
-    const context = { usedHeapScope: { value }, scopeViewport: { start: 10, end: 30 } };
+    const context = {
+        usedHeapScope: { value },
+        scope: shapedScope({ viewport: { start: 10, end: 30 } })
+    };
 
     assert.equal(chart.zoom, true);
     assert.deepEqual([chart.minY, chart.maxY, chart.minX, chart.maxX].map(prop => propQuery(prop)(null, context)), [100, 600, 10, 30]);
@@ -504,7 +529,7 @@ test.each([
     ['allocationCodeType', histAllocationCodeType, ['Ignition', 'Sparkplug'], [['Ignition', 64], ['Sparkplug', 96]]]
 ] as const)('%s rows are whole-line totals regardless of the viewports, the window and filters', async (name, allocationSection, dict, expected) => {
     const { profile, memline, timeline: axis } = await createAllocationProfile(name, [...dict]);
-    const context = { ...pageContext(profile), scopeLine: axis, scopeBreakdown: axis.breakdowns[0] };
+    const context = lineContext(profile, axis);
     const rows = () => query(allocationSection.content.data)(null, context).map(row => [row.entry, row.value]);
 
     assert.deepEqual(rows(), expected);
@@ -527,7 +552,7 @@ test.each([
     const { profile, timeline: axis } = await createAllocationProfile(name, ['first', 'second']);
     const attributeBins = findView(allocationSection, { name: 'attributeBins' });
     const histogram = findView(attributeBins, { view: 'line-histogram' });
-    const context = lineMetricsValueContext(timeline, profile, { ...pageContext(profile), scopeLine: axis, scopeBreakdown: axis.breakdowns[0] }, query);
+    const context = lineMetricsValueContext(timeline, profile, lineContext(profile, axis), query);
     const rows = query(allocationSection.content.data)(null, context);
     const binsContext = lineMetricsValueContext(attributeBins, rows, context, query);
     const tracks = binsContext.attributeBins.value;
@@ -550,7 +575,7 @@ test.each([
 ] as const)('allocation labels on a %s are totals of its viewport, regardless of the window and the scope viewport', async (lineType, viewport, totals, total) => {
     const { profile, memline } = await createAllocationProfile('allocationType', ['small', 'large', 'unused']);
     const line = profile[lineType]!;
-    const context = { ...pageContext(profile), scopeLine: line, scopeBreakdown: line.breakdowns[0] };
+    const context = lineContext(profile, line);
     const memlineViewport = (kind: string) => memline.breakdowns
         .find(breakdown => breakdown.kind === kind)!
         .populationViewport;
@@ -559,7 +584,7 @@ test.each([
     profile.timeline!.breakdowns[0].populationWindow.setRanges([]);
     memline.breakdowns[0].populationWindow.setRanges([]);
 
-    const { value } = lineMetricsValueContext(histAllocationTypes, null, { ...context, scopeViewport: { start: -100, end: 1000 } }, query).viewportTotals;
+    const { value } = lineMetricsValueContext(histAllocationTypes, null, { ...context, scope: deriveScope(context.scope, { viewport: { start: -100, end: 1000 } }) }, query).viewportTotals;
 
     // Viewports of the memline follow its breakdowns: call stacks and locations, source-mapped ones share them
     assert.deepEqual(propQuery(histAllocationTypes.metrics)(null, context), [
@@ -649,7 +674,7 @@ test.each([
     ['the range within an empty window', [], []]
 ])('lifespan details of a memline range sum %s regardless of display bins', async (_, window, expected) => {
     const { profile, memline } = await createAllocationProfile('allocationLifespan', ['alive', 'short-lived', 'long-lived']);
-    const context = { ...pageContext(profile), scopeLine: memline, scopeBreakdown: memline.breakdowns[0], detail: { start: 8, end: 64 } };
+    const context = { ...lineContext(profile, memline), detail: { start: 8, end: 64 } };
 
     memline.breakdowns[0].populationWindow.setRanges(window);
 
@@ -665,7 +690,7 @@ test.each([
     ['with the start of a sample the window rejects', { start: 20, end: 30 }, [1, 0, 1], []]
 ])('lifespan details of a timeline range sum allocations of the samples %s', async (_, detail, accepts, expected) => {
     const { profile, timeline: axis } = await createAllocationProfile('allocationLifespan', ['alive', 'short-lived', 'long-lived']);
-    const context = { ...pageContext(profile), scopeLine: axis, scopeBreakdown: axis.breakdowns[0], detail };
+    const context = { ...lineContext(profile, axis), detail };
 
     axis.breakdowns[0].populationWindow.filter.set({ key: 'test', domain: 'event', size: 3, accepts: new Uint8Array(accepts) });
 
@@ -695,10 +720,10 @@ test.each([
 test.each([
     ['the range of different heap sizes', heapSizeRange.when, { minTotal: 1, maxTotal: 2 }, {}, true],
     ['the range of equal heap sizes', heapSizeRange.when, { minTotal: 2, maxTotal: 2 }, {}, false],
-    ['the line mapping control of a profile with several lines', findView(timeline, { content: mappingBins }).when, null, { scopeProfile: { lines: [1, 2] } }, true],
-    ['the line mapping control of a profile with a line', findView(timeline, { content: mappingBins }).when, null, { scopeProfile: { lines: [1] } }, false],
-    ['GC events of a timeline', gcEvents.when, null, { scopeLine: { type: 'timeline' } }, true],
-    ['GC events of a memline', gcEvents.when, null, { scopeLine: { type: 'memline' } }, false],
+    ['the line mapping control of a profile with several lines', findView(timeline, { content: mappingBins }).when, null, { scope: shapedScope({ profile: { lines: [1, 2] } }) }, true],
+    ['the line mapping control of a profile with a line', findView(timeline, { content: mappingBins }).when, null, { scope: shapedScope({ profile: { lines: [1] } }) }, false],
+    ['GC events of a timeline', gcEvents.when, null, { scope: shapedScope({ line: { type: 'timeline' } }) }, true],
+    ['GC events of a memline', gcEvents.when, null, { scope: shapedScope({ line: { type: 'memline' } }) }, false],
     ['the unavailability note of user timings without spans', userTimingsNote.when, { spans: [] }, {}, true],
     ['the unavailability note of user timings with spans', userTimingsNote.when, { spans: [{}] }, {}, false]
 ])('timelines show %s: %s', (_, when, data, context, expected) => {
@@ -726,8 +751,8 @@ test('GC events and time charts are rendered for the viewport bounds, the zoom i
     profile.timeline!.viewport.selection.setRange(10, 60);
     profile.timeline!.zoom.selection.setRange(15, 25);
 
-    assert.deepEqual(query('scopeViewport()')(null, query(gcEvents.context)(null, parent)), { start: 0, end: 100 });
-    assert.deepEqual(query('scopeViewport()')(null, query(timeCharts.context)(null, parent)), { start: 0, end: 100 });
+    assert.deepEqual(query('#.scope.viewport')(null, query(gcEvents.context)(null, parent)), { start: 0, end: 100 });
+    assert.deepEqual(query('#.scope.viewport')(null, query(timeCharts.context)(null, parent)), { start: 0, end: 100 });
     assert.deepEqual([
         gcEvents.zoom,
         findView(chartUsedHeap, { view: 'cpupro-chart' }).zoom,
@@ -748,7 +773,7 @@ test('GC events and user timings are intervals and spans of the profile thread',
             { name: 'start', tm: 0, duration: 3 }
         ]
     };
-    const context = { scopeProfile: { thread } };
+    const context = { scope: shapedScope({ profile: { thread } }) };
     const { spans, intervals } = query(userTimingsTimeline.data)(null, context);
 
     assert.deepEqual(query(gcEvents.data)(null, context), [
@@ -794,22 +819,22 @@ test.each(['timeline', 'memline'])('time charts keep the timeline, its viewport 
     memline.range.setRange(2, 5);
 
     const memorySelection = memline.range.selection.ranges;
+    const pageParent = pageContext(profile, [other.profile, profile]);
     const parent = {
-        ...pageContext(profile, [other.profile, profile]),
+        ...pageParent,
         primaryLineType,
-        scopeLine: selectedLine,
-        scopeBreakdown: { line: selectedLine }
+        scope: deriveScope(pageParent.scope, { line: selectedLine })
     };
     const context = query(timeCharts.context)(null, lineMetricsValueContext(timeline, profile, parent, query));
     const data = query(usedHeap.data)(null, context);
 
     assert.deepEqual([...timeCharts.content], [chartUsedHeap, userTimingsTimeline]);
-    assert.deepEqual([context.scopeLine, context.scopeBreakdown, query('scopeViewport()')(null, context)], [timeLine, null, { start: 100, end: 200 }]);
+    assert.deepEqual([context.scope.line, context.scope.breakdown.line, context.scope.viewport], [timeLine, timeLine, { start: 100, end: 200 }]);
     assert.deepEqual(data.extent, { start: 120, end: 180 });
     assert.deepEqual([chart.extent, chart.minX, chart.maxX].map(prop => propQuery(prop)(data, context)), [data.extent, 100, 200]);
-    assert.deepEqual(query('scopeViewport()')(query(userTimingsTimeline.data)(null, context), context), { start: 100, end: 200 });
+    assert.deepEqual(query('#.scope.viewport')(query(userTimingsTimeline.data)(null, context), context), { start: 100, end: 200 });
 
-    query('scopeLine()')(null, context).range.selection.setRange(130, 140);
+    query('#.scope.line')(null, context).range.selection.setRange(130, 140);
 
     assert.deepEqual(timeLine.range.ranges, [{ start: 10, end: 20 }]);
     assert.equal(memline.range.selection.ranges, memorySelection);

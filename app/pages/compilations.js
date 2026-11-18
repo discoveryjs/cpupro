@@ -6,7 +6,7 @@ const compilationTable = {
         $owners: #.allocationLine.compilationOwners;
         $stageFilter: #.allocationLine | $ ? filters.attributeFilters()[=>key = "allocationCompilationStage" and filterActive()];
         $totals: $owners and #.allocationPopulation ? $owners.compilationOwnerTotals(#.allocationPopulation) : [];
-        $subjects: scopeProfile().thread.compilationSubjects or [];
+        $subjects: #.scope.profile.thread.compilationSubjects or [];
         ($stageFilter
             ? $subjects.($records: records.[$stageFilter.filterOptionEnabled(name)]; { ...$, records: $records, events: $records.size() }).[events]
             : $subjects)
@@ -26,11 +26,11 @@ const compilationTable = {
                     detailsWhen: 'size',
                     details: {
                         view: 'allocation-samples-matrix',
-                        context: '{ ...#, scopeLine: #.allocationLine }',
+                        context: '{ ...#, scope({ line: #.allocationLine }) }',
                         data: `
                             $subjectIndex: index;
                             #.allocationLine.compilationOwners
-                            .allocationsMatrix(#.allocationPopulation, => $.index = $subjectIndex, scopeProfile())
+                            .allocationsMatrix(#.allocationPopulation, => $.index = $subjectIndex, #.scope.profile)
                         `
                     }
                 },
@@ -89,21 +89,20 @@ const compilationTable = {
 
 discovery.page.define('compilations', {
     view: 'context',
-    context: '{ ...#, scopeProfile: #.primaryProfile }',
     modifiers: [
         allPageHeader([
             'h1:"Compilations"',
             { view: 'input', name: 'filter', type: 'regexp', placeholder: 'Filter functions' },
             {
                 view: 'expand',
-                when: 'scopeLine("memline") | $ ? lineAttribute("allocationCompilationStage")',
+                when: '#.scope.profile.memline | $ ? lineAttribute("allocationCompilationStage")',
                 header: 'text:"Compilation stages"',
                 content: {
                     view: 'update-on-line-metrics-changes',
-                    metrics: '=scopeLine("memline").filters',
+                    metrics: '=#.scope.profile.memline.filters',
                     content: {
                         view: 'context',
-                        context: '{ ...#, attributeFilter: scopeLine("memline").filters.attributeFilters()[=>key = "allocationCompilationStage"] }',
+                        context: '{ ...#, attributeFilter: #.scope.profile.memline.filters.attributeFilters()[=>key = "allocationCompilationStage"] }',
                         data: '#.attributeFilter',
                         content: [
                             {
@@ -126,8 +125,8 @@ discovery.page.define('compilations', {
         view: 'context',
         context: `{
             ...#,
-            allocationLine: scopeLine("memline"),
-            allocationPopulation: scopeLine("memline") | $ and compilationOwners ? primaryBreakdown().populationFiltered
+            allocationLine: #.scope.profile.memline,
+            allocationPopulation: #.scope.profile.memline | $ and compilationOwners ? primaryBreakdown().populationFiltered
         }`,
         content: {
             view: 'switch',

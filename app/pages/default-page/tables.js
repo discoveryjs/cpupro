@@ -14,7 +14,7 @@ export const hierarchicalComponentsTables = {
             'text:"Packages "',
             {
                 view: 'update-on-line-metrics-changes',
-                data: 'scopeBreakdown().packages.filtered.dict',
+                data: '#.scope.breakdown.packages.filtered.dict',
                 content: 'text-numeric:entries.[totalValue].size()'
             },
             { view: 'text-numeric', className: 'total-number', data: '` ⁄ ${packages.size()}`' },
@@ -24,7 +24,7 @@ export const hierarchicalComponentsTables = {
             'text:"Modules "',
             {
                 view: 'update-on-line-metrics-changes',
-                data: 'scopeBreakdown().modules.filtered.dict',
+                data: '#.scope.breakdown.modules.filtered.dict',
                 content: 'text-numeric:entries.[totalValue].size()'
             },
             { view: 'text-numeric', className: 'total-number', data: '` ⁄ ${modules.size()}`' },
@@ -34,7 +34,7 @@ export const hierarchicalComponentsTables = {
             'text:"Call frames "',
             {
                 view: 'update-on-line-metrics-changes',
-                data: 'scopeBreakdown().callFrames.filtered.dict',
+                data: '#.scope.breakdown.callFrames.filtered.dict',
                 content: 'text-numeric:entries.[totalValue].size()'
             },
             { view: 'text-numeric', className: 'total-number', data: '` ⁄ ${callFrames.size()}`' },
@@ -51,7 +51,7 @@ export const hierarchicalComponentsTables = {
 function createPackagesList() {
     return {
         view: 'section',
-        data: 'scopeBreakdown().packages.filtered.dict',
+        data: '#.scope.breakdown.packages.filtered.dict',
         header: [],
         content: {
             view: 'content-filter',
@@ -89,7 +89,7 @@ function createPackagesList() {
 function createModulesList() {
     return {
         view: 'section',
-        data: 'scopeBreakdown().modules.filtered.dict',
+        data: '#.scope.breakdown.modules.filtered.dict',
         header: [],
         content: {
             view: 'content-filter',
@@ -130,7 +130,7 @@ function createModulesList() {
 function createCallFrameList() {
     return {
         view: 'section',
-        data: `scopeBreakdown() | callFrames.filtered.dict.entries.zip(
+        data: `#.scope.breakdown | callFrames.filtered.dict.entries.zip(
             => entry,
             line.profile.codesByCallFrame,
             => callFrame
@@ -140,7 +140,7 @@ function createCallFrameList() {
             view: 'content-filter',
             content: {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeBreakdown().callFrames.filtered.dict',
+                metrics: '=#.scope.breakdown.callFrames.filtered.dict',
                 debounce: true,
                 content: {
                     view: 'table',

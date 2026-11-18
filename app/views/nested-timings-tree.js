@@ -9,7 +9,7 @@ discovery.view.define('nested-timings-tree', {
         data: `
             $tree;
             $subject;
-            $callFrames: scopeBreakdown().callFrames.filtered.nodes.nestedValues(subject, tree);
+            $callFrames: #.scope.breakdown.callFrames.filtered.nodes.nestedValues(subject, tree);
             $totalValue: $callFrames.sum(=> selfValue);
 
             $callFrames

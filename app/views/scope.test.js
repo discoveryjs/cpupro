@@ -46,7 +46,7 @@ const config = {
     content: 'text:"content"'
 };
 
-test('the content gets the scope, in the flat scope fields too, when the elements are selected', async () => {
+test('the content gets the scope when the elements are selected', async () => {
     const { session, first } = await createSessionFixture();
     const scope = createRootScope([session], first, 'memline', 'location');
     const el = renderView(config, { scope });
@@ -55,9 +55,6 @@ test('the content gets the scope, in the flat scope fields too, when the element
     assert.equal(el.children.length, 1);
     assert.equal(content.config, 'text:"content"');
     assert.equal(content.context.scope, scope);
-    assert.equal(content.context.scopeProfile, first);
-    assert.equal(content.context.scopeLine, first.memline);
-    assert.equal(content.context.scopeBreakdown, scope.breakdown);
 });
 
 test('a requested element the data lacks is chosen from the choices of the data, a single one too', async () => {
@@ -79,8 +76,8 @@ test('a requested element the data lacks is chosen from the choices of the data,
 
     assert.equal(el.children.length, 1);
     assert.equal(content.config, 'text:"content"');
-    assert.equal(content.context.scopeLine, cpuOnly.timeline);
-    assert.equal(content.context.scopeBreakdown.kind, 'call-stack');
+    assert.equal(content.context.scope.line, cpuOnly.timeline);
+    assert.equal(content.context.scope.breakdown.kind, 'call-stack');
     assert.equal(scope.line, null);
 });
 

@@ -3,7 +3,7 @@ import { sessionExpandState } from '../common.js';
 export const userTimingsTimeline = {
     view: 'expand',
     ...sessionExpandState('default-user-timings-timeline', false, '$'),
-    data: `scopeProfile() | {
+    data: `#.scope.profile | {
         spans: thread.userTimings
             .({ start: tm, end: tm + duration, text: name, event: $ })
             .[start is number and start >= 0],

@@ -16,7 +16,8 @@ import { createLineMapping } from '../prepare/computations/line-mapping.js';
 import { EventSignatures, keyLineBySignatures } from '../prepare/lines/event-signatures.js';
 import { PopulationFiltered } from '../prepare/computations/population.js';
 import type { SetAttributeFilter } from '../prepare/computations/attribute-filter.js';
-import { dictEntries } from '../../test/fixtures/lines.js';
+import { dictEntries, findBreakdown, scopeContext } from '../../test/fixtures/lines.js';
+import { createRootScope, deriveScope } from './scope.js';
 
 type HeapEvents = Parameters<typeof methods.binHeapTotal>[0];
 type FunctionCodes = Parameters<typeof methods.binScriptFunctionCodesTotal>[0];
@@ -34,16 +35,11 @@ const idle = { name: 'idle' };
 // Events at 125–150 by default (values 10, 10, 5 of sample IDs 0, 1, 0), scoped to the viewport 100–200
 async function createContext(
     options: Parameters<typeof createLineFixture>[0] = {},
-    scopeViewport: Range | null = { start: 100, end: 200 }
+    viewport: Range | null = { start: 100, end: 200 }
 ) {
-    const { profile, line, breakdown } = await createLineFixture({ origin: 125, ...options });
+    const { breakdown } = await createLineFixture({ origin: 125, ...options });
 
-    return {
-        scopeViewport,
-        scopeLine: line,
-        scopeProfile: profile,
-        scopeBreakdown: breakdown
-    };
+    return scopeContext(breakdown, viewport);
 }
 
 async function createMappedSource(
@@ -135,17 +131,17 @@ test.each([
 test('binCount uses the resolved viewport only when its argument is omitted', async () => {
     const context = await createContext();
     const other = await createLineFixture({ origin: 100, values: new Uint32Array([200]) });
-    const nested = { ...context, scopeViewport: { start: 120, end: 125 } };
-    const lineViewport = { ...context, scopeViewport: null };
+    const nested = scopeContext(context.scope.breakdown, { start: 120, end: 125 });
+    const lineViewport = scopeContext(context.scope.breakdown);
 
     assert.equal(query('500.binCount()')({}, context), 100);
-    assert.equal(query('500.binCount(scopeViewport())')({}, context), 100);
+    assert.equal(query('500.binCount(#.scope.viewport)')({}, context), 100);
     assert.equal(query('500.binCount(missing)')({}, context), 100);
     assert.equal(query('500.binCount()')({}, nested), 5);
     assert.equal(query('500.binCount(0)')({}, nested), 1);
     assert.equal(query('500.binCount({ start: 0, end: 30 })')({}, nested), 30);
     assert.equal(query('500.binCount()')({}, lineViewport), 25);
-    joinSession([context.scopeProfile, other.profile]);
+    joinSession([context.scope.profile, other.profile]);
     assert.equal(query('500.binCount()')({}, lineViewport), 200);
 });
 
@@ -156,34 +152,34 @@ test('binCount uses the resolved viewport only when its argument is omitted', as
 test.each([
     {
         name: 'the scope viewport',
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         profiles: [] as Uint32Array[],
         expected: [0, 0, 5, 5, 5, 0, 0, 0, 0, 0]
     },
     {
         name: 'the viewport of the profiles of its recording',
-        scopeViewport: null,
+        viewport: null,
         profiles: [new Uint32Array([100])],
         expected: [0, 0, 5, 5, 5, 0, 0, 0, 0, 0]
     },
     {
         name: 'a nested scope viewport',
-        scopeViewport: { start: 125, end: 150 },
+        viewport: { start: 125, end: 150 },
         profiles: [new Uint32Array([100])],
         expected: [2.5, 2.5, 2.5, 2.5, 0, 0, 0, 0, 2.5, 2.5]
     },
     {
         name: 'the line viewport',
-        scopeViewport: null,
+        viewport: null,
         profiles: [] as Uint32Array[],
         expected: [2.5, 2.5, 2.5, 2.5, 0, 0, 0, 0, 2.5, 2.5]
     }
 ])('sample and category bins of a short population are placed on $name', async row => {
     const createProfile = async (values: Uint32Array) => (await createLineFixture({ origin: 100, values })).profile;
     const others = await Promise.all(row.profiles.map(createProfile));
-    const context = await createContext({}, row.scopeViewport);
+    const context = await createContext({}, row.viewport);
 
-    joinSession([context.scopeProfile, ...others]);
+    joinSession([context.scope.profile, ...others]);
 
     const metrics = createFlatMetrics([category, idle], new Uint32Array([0, 1]));
 
@@ -195,35 +191,35 @@ test.each([
     {
         name: 'a whole line of 101',
         options: { origin: 0, values: new Uint32Array([101]) },
-        scopeViewport: { start: 0, end: 101 },
+        viewport: { start: 0, end: 101 },
         expected: [11, 11, 11, 11, 11, 11, 11, 11, 11, 2]
     },
     {
         name: 'a whole line of 25',
         options: { origin: 0, values: new Uint32Array([25]) },
-        scopeViewport: { start: 0, end: 25 },
+        viewport: { start: 0, end: 25 },
         expected: [2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5]
     },
     {
         name: 'a whole line of 27',
         options: { origin: 0, values: new Uint32Array([27]) },
-        scopeViewport: { start: 0, end: 27 },
+        viewport: { start: 0, end: 27 },
         expected: [2.7, 2.7, 2.7, 2.7, 2.7, 2.7, 2.7, 2.7, 2.7, 2.7]
     },
     {
         name: 'an offset population',
         options: {},
-        scopeViewport: { start: 100, end: 201 },
+        viewport: { start: 100, end: 201 },
         expected: [0, 0, 8, 11, 6, 0, 0, 0, 0, 0]
     },
     {
         name: 'a viewport inside an event',
         options: { origin: 0, values: new Uint32Array([1000]) },
-        scopeViewport: { start: 400, end: 501 },
+        viewport: { start: 400, end: 501 },
         expected: [11, 11, 11, 11, 11, 11, 11, 11, 11, 2]
     }
 ])('sample bins over $name take the rounded step only when its excess stays within the last bin', async row => {
-    const context = await createContext(row.options, row.scopeViewport);
+    const context = await createContext(row.options, row.viewport);
 
     assertClose(methods.binCallsFromMask.call({ context }, new Uint8Array([1, 1]), 10), row.expected);
 });
@@ -236,16 +232,16 @@ test.each([
     [160, 170, [0, 0]]
 ] as const)('clips sample intervals to viewport [%i, %i], leaving source values', async (start, end, expected) => {
     const context = await createContext({}, { start, end });
-    const values = context.scopeLine.values.slice();
+    const values = context.scope.line.values.slice();
 
     assert.deepEqual(methods.binCallsFromMask.call({ context }, new Uint8Array([1, 0]), 2), expected);
-    assert.deepEqual(context.scopeLine.values, values);
+    assert.deepEqual(context.scope.line.values, values);
 });
 
 test.each([101, 1001, 4961966])('bounds ruler approximation keeping integer binning for total=%i', async total => {
     const count = Math.min(500, total);
     const { breakdown } = await createLineFixture({ values: new Uint32Array([total]) });
-    const context = { scopeBreakdown: breakdown };
+    const context = scopeContext(breakdown);
     const bins = methods.binCallsFromMask.call({ context }, new Uint8Array([1]), count);
     const state = createState(total, count);
     let boundary = 0;
@@ -263,7 +259,7 @@ test.each([101, 1001, 4961966])('bounds ruler approximation keeping integer binn
 test('binSignals bins the whole recording regardless of the viewport, its window and filters', async () => {
     const context = await createContext();
     const metrics = createFlatMetrics([category, idle], new Uint32Array([0, 1]));
-    const populations = [context.scopeBreakdown.populationViewport, context.scopeBreakdown.populationWindow];
+    const populations = [context.scope.breakdown.populationViewport, context.scope.breakdown.populationWindow];
     const options = {
         test: category,
         n: 10,
@@ -296,7 +292,7 @@ test('binSignals bins the whole recording regardless of the viewport, its window
 
 test('binSignals keeps explicit total and skip independent of the active viewport', async () => {
     const context = await createContext();
-    const lineViewport = { ...context, scopeViewport: null };
+    const lineViewport = scopeContext(context.scope.breakdown);
     const metrics = createFlatMetrics([{}], new Uint32Array([0, 0]));
     const options = { n: 10, total: 101, skip: 25 };
     const expected = [0, 0, 8, 11, 6, 0, 0, 0, 0, 0];
@@ -322,7 +318,7 @@ test.each((['timeline', 'memline'] as const).flatMap(type => sinkCoverage.map(ro
     'category bins on a $type ignore a sink overlapping unused tree samples ($label)',
     async row => {
         const context = await createContext({ type: row.type });
-        const viewport = context.scopeBreakdown.populationWindow;
+        const viewport = context.scope.breakdown.populationWindow;
         const metrics = createFlatMetrics([category, idle], new Uint32Array([0, 1, 0, 1]));
         const mask = new Uint8Array([1, 0, 1, 0]);
         const empty = new Array(10).fill(0);
@@ -384,7 +380,7 @@ test.each([0, 1, 7, 0xffffffff].flatMap(sinkId => sinkIdCoverage.map(row => ({ s
             values: new Uint32Array([10, 10, 10, 10]),
             samples: new Uint32Array([2, 2, 3, 3])
         }, { start: 0, end: 40 });
-        const viewport = context.scopeBreakdown.populationWindow;
+        const viewport = context.scope.breakdown.populationWindow;
         const metrics = createFlatMetrics([category], new Uint32Array(8));
         const mask = new Uint8Array(8).fill(1);
 
@@ -400,7 +396,7 @@ test.each([0, 1, 7, 0xffffffff].flatMap(sinkId => sinkIdCoverage.map(row => ({ s
 
 test('histogram bins and counters ignore selection ranges and filters', async () => {
     const context = await createContext();
-    const selection = context.scopeBreakdown.populationFiltered;
+    const selection = context.scope.breakdown.populationFiltered;
 
     selection.setRange(20, 25);
     selection.filter.set({
@@ -418,12 +414,12 @@ test('histogram bins and counters ignore selection ranges and filters', async ()
 });
 
 // Events at 0, 0–10, 10–280, 280–285, 285–685, 685–1000 and 1000 of sample IDs 0, 1, 0, 1, 1, 0, 0
-async function createScatteredContext(scopeViewport: Range) {
+async function createScatteredContext(viewport: Range) {
     return createContext({
         origin: 0,
         values: new Uint32Array([0, 10, 270, 5, 400, 315, 0]),
         samples: new Uint32Array([0, 1, 0, 1, 1, 0, 0])
-    }, scopeViewport);
+    }, viewport);
 }
 
 test.each([
@@ -480,7 +476,7 @@ const disjointRanges = [
 test.each([
     {
         name: 'the whole line',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 10,
         ranges: null,
         accepts: [1, 1],
@@ -490,7 +486,7 @@ test.each([
     },
     {
         name: 'a rejected sample',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 10,
         ranges: null,
         accepts: [1, 0],
@@ -500,7 +496,7 @@ test.each([
     },
     {
         name: 'empty ranges',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 4,
         ranges: [],
         accepts: [1, 1],
@@ -510,7 +506,7 @@ test.each([
     },
     {
         name: 'a range of one event on an offset grid',
-        scopeViewport: { start: -30, end: 170 },
+        viewport: { start: -30, end: 170 },
         count: 10,
         ranges: [{ start: 1, end: 19 }],
         accepts: [1, 1],
@@ -520,7 +516,7 @@ test.each([
     },
     {
         name: 'a range across event edges',
-        scopeViewport: { start: -30, end: 170 },
+        viewport: { start: -30, end: 170 },
         count: 4,
         ranges: [{ start: 25, end: 280 }],
         accepts: [1, 1],
@@ -530,7 +526,7 @@ test.each([
     },
     {
         name: 'disjoint ranges cutting shared events',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 4,
         ranges: disjointRanges,
         accepts: [1, 1],
@@ -540,7 +536,7 @@ test.each([
     },
     {
         name: 'disjoint ranges with a rejected sample',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 10,
         ranges: disjointRanges,
         accepts: [1, 0],
@@ -550,7 +546,7 @@ test.each([
     },
     {
         name: 'offset ranges with a rejected sample',
-        scopeViewport: { start: -30, end: 170 },
+        viewport: { start: -30, end: 170 },
         count: 4,
         ranges: disjointRanges,
         accepts: [1, 0],
@@ -560,7 +556,7 @@ test.each([
     },
     {
         name: 'disjoint ranges in a single bin',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 1,
         ranges: disjointRanges,
         accepts: [1, 1],
@@ -570,7 +566,7 @@ test.each([
     },
     {
         name: 'two ranges of one event in two bins',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 10,
         ranges: [{ start: 15, end: 30 }, { start: 120, end: 140 }],
         accepts: [1, 1],
@@ -580,7 +576,7 @@ test.each([
     },
     {
         name: 'a viewport across the line end',
-        scopeViewport: { start: 900, end: 1100 },
+        viewport: { start: 900, end: 1100 },
         count: 4,
         ranges: null,
         accepts: [1, 1],
@@ -589,9 +585,9 @@ test.each([
         starts: [0, 0, 0, 0]
     }
 ])('window bins and counters of $name', async row => {
-    const context = await createScatteredContext(row.scopeViewport);
-    const viewport = context.scopeBreakdown.populationWindow;
-    const line = context.scopeLine;
+    const context = await createScatteredContext(row.viewport);
+    const viewport = context.scope.breakdown.populationWindow;
+    const line = context.scope.line;
 
     viewport.setRanges(row.ranges);
     viewport.filter.set({
@@ -625,7 +621,7 @@ const treeRanges = [
 test.each([
     {
         name: 'the whole line',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 4,
         ranges: null,
         accepts: [1, 1, 1, 1, 1, 1],
@@ -635,7 +631,7 @@ test.each([
     },
     {
         name: 'rejected events',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 4,
         ranges: null,
         accepts: [1, 0, 1, 0, 1, 0],
@@ -645,7 +641,7 @@ test.each([
     },
     {
         name: 'disjoint ranges',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 4,
         ranges: treeRanges,
         accepts: [1, 1, 1, 1, 1, 1],
@@ -655,7 +651,7 @@ test.each([
     },
     {
         name: 'rejected events of offset ranges',
-        scopeViewport: { start: -50, end: 151 },
+        viewport: { start: -50, end: 151 },
         count: 3,
         ranges: treeRanges,
         accepts: [1, 0, 1, 0, 1, 0],
@@ -665,7 +661,7 @@ test.each([
     },
     {
         name: 'a viewport across the line end',
-        scopeViewport: { start: 900, end: 1100 },
+        viewport: { start: 900, end: 1100 },
         count: 4,
         ranges: null,
         accepts: [1, 1, 1, 1, 1, 1],
@@ -675,7 +671,7 @@ test.each([
     },
     {
         name: 'a viewport after the line',
-        scopeViewport: { start: 1200, end: 1300 },
+        viewport: { start: 1200, end: 1300 },
         count: 4,
         ranges: null,
         accepts: [1, 1, 1, 1, 1, 1],
@@ -685,7 +681,7 @@ test.each([
     },
     {
         name: 'empty ranges',
-        scopeViewport: { start: 0, end: 1000 },
+        viewport: { start: 0, end: 1000 },
         count: 4,
         ranges: [],
         accepts: [1, 1, 1, 1, 1, 1],
@@ -698,11 +694,11 @@ test.each([
         origin: 0,
         values: new Uint32Array([0, 10, 270, 5, 400, 315]),
         samples: new Uint32Array([0, 1, 2, 3, 4, 5])
-    }, row.scopeViewport);
+    }, row.viewport);
     const nodes = new Uint32Array([0, 1, 2, 1, 3, 2, 3]);
     const tree = createTree(['root', 'A', 'B', 'C'], nodes, new Uint32Array([0, 0, 1, 2, 3, 0, 5]));
     const metrics = { tree, sampleToNode: new Uint32Array([0, 1, 2, 3, 4, 6]) };
-    const viewport = context.scopeBreakdown.populationWindow;
+    const viewport = context.scope.breakdown.populationWindow;
 
     viewport.setRanges(row.ranges);
     viewport.filter.set({
@@ -761,8 +757,8 @@ test('nested presence preserves fractional contributions and excludes recursive 
     assert.deepEqual(rows.map(row => [...row.nestedPresence]), [[1], [0]]);
     assert.ok(rows[1].value > 0);
 
-    context.scopeViewport = { start: 0.3, end: 0.6 };
-    const clipped = methods.binTreeSamples.call({ context }, metrics, 1);
+    const clippedContext = scopeContext(context.scope.breakdown, { start: 0.3, end: 0.6 });
+    const clipped = methods.binTreeSamples.call({ context: clippedContext }, metrics, 1);
     const expected = (1 - 0.3) - (1 - 0.6);
 
     assert.equal(clipped[1].bins[0], expected);
@@ -814,21 +810,21 @@ test('category workspace does not grow by node count for every additional bin', 
 test.each([
     {
         name: 'the whole line',
-        scopeViewport: null,
+        viewport: null,
         ranges: null,
         counts: [1, 7, 50, 160],
         values: [16, 80, 64]
     },
     {
         name: 'a viewport within the line',
-        scopeViewport: { start: 0, end: 48 },
+        viewport: { start: 0, end: 48 },
         ranges: null,
         counts: [1, 7],
         values: [16, 32, 0]
     },
     {
         name: 'fractional window ranges',
-        scopeViewport: null,
+        viewport: null,
         ranges: [{ start: 1, end: 1.5 }, { start: 3, end: 3.5 }, { start: 20, end: 25 }],
         counts: [1, 7, 50],
         values: [1, 5, 0]
@@ -845,11 +841,7 @@ test.each([
         entries: dictEntries(['first', 'second', 'third']),
         dict: ['first', 'second', 'third']
     };
-    const context = {
-        scopeLine: line,
-        scopeBreakdown: breakdown,
-        scopeViewport: row.scopeViewport
-    };
+    const context = scopeContext(breakdown, row.viewport);
 
     breakdown.populationWindow.setRanges(row.ranges);
 
@@ -863,14 +855,14 @@ test.each([
 
 // Allocations at 0–3, 3, 3–7, 7–9, 9–21, 21–22, 22–23, 23–29, 29–32 and 32–40
 // of types a, b, c, a, b, c, …
-async function createAllocationContext(scopeViewport: Range) {
-    const { line, breakdown } = await createLineFixture({
+async function createAllocationContext(viewport: Range) {
+    const { breakdown } = await createLineFixture({
         type: 'memline',
         values: new Uint32Array([3, 0, 4, 2, 12, 1, 1, 6, 3, 8]),
         samples: new Uint32Array([0, 1, 2, 0, 1, 2, 0, 1, 2, 0])
     });
 
-    return { scopeLine: line, scopeBreakdown: breakdown, scopeViewport };
+    return scopeContext(breakdown, viewport);
 }
 
 const fractionalRanges = [{ start: 1.5, end: 12.25 }, { start: 20.5, end: 35.75 }];
@@ -879,7 +871,7 @@ const fractionalRanges = [{ start: 1.5, end: 12.25 }, { start: 20.5, end: 35.75 
 test.each([
     {
         name: 'whole, crossing and zero-weight events',
-        scopeViewport: { start: 0, end: 40 },
+        viewport: { start: 0, end: 40 },
         count: 4,
         ranges: null,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -888,7 +880,7 @@ test.each([
     },
     {
         name: 'rejected edge, crossing, whole events',
-        scopeViewport: { start: 0, end: 40 },
+        viewport: { start: 0, end: 40 },
         count: 4,
         ranges: null,
         accepts: [0, 1, 1, 1, 0, 1, 0, 1, 1, 1],
@@ -897,7 +889,7 @@ test.each([
     },
     {
         name: 'rejected events spanning bins',
-        scopeViewport: { start: 0, end: 40 },
+        viewport: { start: 0, end: 40 },
         count: 8,
         ranges: null,
         accepts: [0, 1, 1, 1, 0, 1, 0, 1, 1, 1],
@@ -906,7 +898,7 @@ test.each([
     },
     {
         name: 'fractional range cuts',
-        scopeViewport: { start: 0, end: 40 },
+        viewport: { start: 0, end: 40 },
         count: 4,
         ranges: fractionalRanges,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -915,7 +907,7 @@ test.each([
     },
     {
         name: 'fractional cuts of rejected events',
-        scopeViewport: { start: 0, end: 40 },
+        viewport: { start: 0, end: 40 },
         count: 4,
         ranges: fractionalRanges,
         accepts: [0, 1, 1, 1, 0, 1, 0, 1, 1, 1],
@@ -924,7 +916,7 @@ test.each([
     },
     {
         name: 'a fractional viewport offset',
-        scopeViewport: { start: -2.5, end: 37.5 },
+        viewport: { start: -2.5, end: 37.5 },
         count: 4,
         ranges: null,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -933,7 +925,7 @@ test.each([
     },
     {
         name: 'fractional cuts on an offset viewport',
-        scopeViewport: { start: -2.5, end: 37.5 },
+        viewport: { start: -2.5, end: 37.5 },
         count: 4,
         ranges: fractionalRanges,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -942,7 +934,7 @@ test.each([
     },
     {
         name: 'a narrow viewport',
-        scopeViewport: { start: 10.25, end: 30.75 },
+        viewport: { start: 10.25, end: 30.75 },
         count: 2,
         ranges: null,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -951,7 +943,7 @@ test.each([
     },
     {
         name: 'empty ranges',
-        scopeViewport: { start: 0, end: 40 },
+        viewport: { start: 0, end: 40 },
         count: 4,
         ranges: [],
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -959,8 +951,8 @@ test.each([
         value: 0
     }
 ])('allocation bins of $name take the participating parts of events', async row => {
-    const context = await createAllocationContext(row.scopeViewport);
-    const viewport = context.scopeBreakdown.populationWindow;
+    const context = await createAllocationContext(row.viewport);
+    const viewport = context.scope.breakdown.populationWindow;
 
     viewport.setRanges(row.ranges);
     viewport.filter.set({
@@ -970,7 +962,7 @@ test.each([
         accepts: Uint8Array.from(row.accepts)
     });
 
-    const [own] = methods.binLineToAxisLine.call({ context }, context.scopeLine, null, context.scopeLine, row.count);
+    const [own] = methods.binLineToAxisLine.call({ context }, context.scope.line, null, context.scope.line, row.count);
 
     assert.deepEqual([...own.bins], row.bins);
     assert.equal(own.value, row.value);
@@ -1003,8 +995,8 @@ test.each([
     }
 ])('attribute tracks split allocation bins of $name by the values of either vector type', async row => {
     const context = await createAllocationContext({ start: 0, end: 40 });
-    const line = context.scopeLine;
-    const viewport = context.scopeBreakdown.populationWindow;
+    const line = context.scope.line;
+    const viewport = context.scope.breakdown.populationWindow;
     const types = new Uint32Array([0, 1, 2, 0, 1, 2, 0, 1, 2, 0]);
 
     viewport.setRanges(row.ranges);
@@ -1031,7 +1023,7 @@ test.each([
 test('mapped single-bin totals preserve wide sums with and without groups', async () => {
     const context = await createContext();
     const { source } = await createMappedSource(
-        context.scopeLine,
+        context.scope.line,
         new Uint32Array([0xffffffff, 5]),
         new Uint32Array([0, 1]),
         new Uint32Array([0, 0])
@@ -1050,15 +1042,15 @@ test('mapped single-bin totals preserve wide sums with and without groups', asyn
     } as const;
 
     for (const grouping of [null, attribute]) {
-        const [row] = methods.binLineToAxisLine.call({ context }, source, grouping, context.scopeLine, 1);
+        const [row] = methods.binLineToAxisLine.call({ context }, source, grouping, context.scope.line, 1);
 
         assert.equal(row.value, 2 ** 32 + 4);
         assert.deepEqual(row.bins, new Uint32Array([4]));
     }
 
-    context.scopeBreakdown.populationWindow.filter.set(axisFilter);
+    context.scope.breakdown.populationWindow.filter.set(axisFilter);
     for (const grouping of [null, attribute]) {
-        const [row] = methods.binLineToAxisLine.call({ context }, source, grouping, context.scopeLine, 1);
+        const [row] = methods.binLineToAxisLine.call({ context }, source, grouping, context.scope.line, 1);
 
         assert.equal(row.value, 5);
         assert.deepEqual(row.bins, new Uint32Array([5]));
@@ -1067,9 +1059,9 @@ test('mapped single-bin totals preserve wide sums with and without groups', asyn
 
 test('allocation mapping uses the axis viewport while retaining source values', async () => {
     const context = await createContext();
-    const { source } = await createMappedSource(context.scopeLine);
-    const [mapped] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10);
-    const [own] = methods.binLineToAxisLine.call({ context }, context.scopeLine, null, context.scopeLine, 10);
+    const { source } = await createMappedSource(context.scope.line);
+    const [mapped] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
+    const [own] = methods.binLineToAxisLine.call({ context }, context.scope.line, null, context.scope.line, 10);
 
     assert.deepEqual(Array.from(mapped.bins), [0, 0, 3, 4, 5, 0, 0, 0, 0, 0]);
     assert.equal(mapped.value, 12);
@@ -1080,23 +1072,23 @@ test('allocation mapping uses the axis viewport while retaining source values', 
 test.each([
     {
         name: 'outside a narrow viewport',
-        scopeViewport: { start: 130, end: 140 },
+        viewport: { start: 130, end: 140 },
         count: 2,
         mapped: [0, 4],
         own: [5, 5]
     },
     {
         name: 'at the end of the viewport',
-        scopeViewport: { start: 130, end: 145 },
+        viewport: { start: 130, end: 145 },
         count: 3,
         mapped: [0, 4, 0],
         own: [5, 5, 5]
     }
 ])('does not fold allocations mapped $name into the last bin', async row => {
-    const context = await createContext({}, row.scopeViewport);
-    const { source } = await createMappedSource(context.scopeLine);
-    const [mappedRow] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, row.count);
-    const [ownRow] = methods.binLineToAxisLine.call({ context }, context.scopeLine, null, context.scopeLine, row.count);
+    const context = await createContext({}, row.viewport);
+    const { source } = await createMappedSource(context.scope.line);
+    const [mappedRow] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, row.count);
+    const [ownRow] = methods.binLineToAxisLine.call({ context }, context.scope.line, null, context.scope.line, row.count);
 
     assert.deepEqual(Array.from(mappedRow.bins), row.mapped);
     assert.equal(mappedRow.value, 4);
@@ -1105,9 +1097,9 @@ test.each([
 
 test('allocation bins apply source and axis viewport participation, keeping Base coordinates', async () => {
     const context = await createContext();
-    const axis = context.scopeBreakdown.populationWindow;
-    const { source, viewport } = await createMappedSource(context.scopeLine);
-    const mapped = () => methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10)[0];
+    const axis = context.scope.breakdown.populationWindow;
+    const { source, viewport } = await createMappedSource(context.scope.line);
+    const mapped = () => methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10)[0];
 
     viewport.setRange(1, 10);
     assert.deepEqual([...mapped().bins], [0, 0, 2, 4, 3, 0, 0, 0, 0, 0]);
@@ -1125,25 +1117,30 @@ test('allocation bins apply source and axis viewport participation, keeping Base
 
     axis.filter.remove('axis');
     axis.setRanges([{ start: 1, end: 2 }, { start: 3, end: 4 }, { start: 21, end: 24 }]);
-    const [own] = methods.binLineToAxisLine.call({ context }, context.scopeLine, null, context.scopeLine, 10);
+    const [own] = methods.binLineToAxisLine.call({ context }, context.scope.line, null, context.scope.line, 10);
 
     assert.deepEqual([...own.bins], [0, 0, 2, 0, 3, 0, 0, 0, 0, 0]);
-    assert.deepEqual([...context.scopeLine.values], [10, 10, 5]);
+    assert.deepEqual([...context.scope.line.values], [10, 10, 5]);
 });
 
 test('mapped bins take axis participation from the axis line scope breakdown, otherwise one of its kind', async () => {
     const context = await createContext();
-    const axisBreakdown = context.scopeBreakdown;
-    const { source } = await createMappedSource(context.scopeLine);
+    const axis = context.scope.line;
+    const axisBreakdown = context.scope.breakdown;
+    const { source } = await createMappedSource(axis);
     const other = new PopulationFiltered(axisBreakdown.population);
-    const value = () => methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10)[0].value;
+    const value = () => methods.binLineToAxisLine.call({ context }, source, null, axis, 10)[0].value;
 
     other.setRanges([]);
-    context.scopeBreakdown = { ...axisBreakdown, populationWindow: other };
+    context.scope = deriveScope(context.scope, { breakdown: { ...axisBreakdown, populationWindow: other } });
     assert.equal(value(), 0);
 
+    // A scope breakdown of the source line, with the range of the axis the bins are on
     axisBreakdown.populationWindow.setRanges([]);
-    context.scopeBreakdown = source.breakdowns[0];
+    context.scope = deriveScope(context.scope, {
+        breakdown: source.breakdowns[0],
+        viewport: context.scope.viewport
+    });
     assert.equal(value(), 0);
 
     axisBreakdown.populationWindow.setRanges(null);
@@ -1157,38 +1154,33 @@ test('mapped bins take axis participation from the axis line scope breakdown, ot
 test.each([
     {
         name: 'call stacks of the memline',
-        scopeLine: 'memline',
+        line: 'memline',
         kind: 'call-stack',
         value: 0
     },
     {
         name: 'locations of the memline',
-        scopeLine: 'memline',
+        line: 'memline',
         kind: 'location',
         value: 64
     },
     {
         name: 'source-mapped locations of the memline',
-        scopeLine: 'memline',
+        line: 'memline',
         kind: 'location-sm',
         value: 64
     },
     {
         name: 'call stacks of the timeline',
-        scopeLine: 'timeline',
+        line: 'timeline',
         kind: 'call-stack',
         value: 0
     }
 ] as const)('allocations under a category filter follow the scope breakdown: $name', async row => {
     const { profile } = await createProfileFixture();
     const memline = profile.memline!;
-    const scopeLine = profile[row.scopeLine]!;
-    const context = {
-        scopeProfile: profile,
-        scopeLine,
-        scopeBreakdown: scopeLine.breakdowns.find(breakdown => breakdown.kind === row.kind)!,
-        data: { profiles: [profile] }
-    };
+    const scopeLine = profile[row.line]!;
+    const context = scopeContext(findBreakdown(scopeLine, row.kind));
 
     (memline.filters.get('category') as SetAttributeFilter).setSelection('exclude', ['script']);
 
@@ -1199,15 +1191,10 @@ test.each([
 
 test('the window of a source line, a range of its own axis, does not narrow its bins on another axis', async () => {
     const context = await createContext();
-    const { source } = await createMappedSource(context.scopeLine);
+    const { source } = await createMappedSource(context.scope.line);
     const [ownBreakdown] = source.breakdowns;
-    const ownContext = {
-        ...context,
-        scopeLine: source,
-        scopeBreakdown: ownBreakdown,
-        scopeViewport: undefined
-    };
-    const mapped = () => [...methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10)[0].bins];
+    const ownContext = scopeContext(ownBreakdown);
+    const mapped = () => [...methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10)[0].bins];
     const ownTotal = () => {
         const [row] = methods.binLineToAxisLine.call({ context: ownContext }, source, null, source, 12);
 
@@ -1228,12 +1215,12 @@ test('the window of a source line, a range of its own axis, does not narrow its 
 test('mapped allocation bins leave out allocations recorded after the last sample', async () => {
     const context = await createContext();
     const { source } = await createMappedSource(
-        context.scopeLine,
+        context.scope.line,
         new Uint32Array([3, 4, 5, 6]),
         new Uint32Array([0, 1, 2, 3])
     );
-    const [row] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10);
-    const [total] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 1);
+    const [row] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
+    const [total] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 1);
 
     assert.deepEqual([...source.mappings.timeline._mapping], [0, 1, 2, 3]);
     assert.equal(row.value, 12);
@@ -1242,11 +1229,11 @@ test('mapped allocation bins leave out allocations recorded after the last sampl
 
 test('mapped bins take source participation of a range inside one allocation and a later range', async () => {
     const context = await createContext();
-    const { source, viewport } = await createMappedSource(context.scopeLine);
+    const { source, viewport } = await createMappedSource(context.scope.line);
 
     viewport.setRanges([{ start: 1, end: 2 }, { start: 4, end: 12 }]);
 
-    const [row] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10);
+    const [row] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
 
     assert.deepEqual([...row.bins], [0, 0, 1, 3, 5, 0, 0, 0, 0, 0]);
     assert.equal(row.value, 9);
@@ -1256,11 +1243,11 @@ test('mapped bins take source participation of a range inside one allocation and
 // bins are integer, so a fractional part is truncated when it's added; the value sums the exact parts
 test('mapped bins take the exact covered parts of allocations cut by fractional ranges', async () => {
     const context = await createContext();
-    const { source, viewport } = await createMappedSource(context.scopeLine);
+    const { source, viewport } = await createMappedSource(context.scope.line);
 
     viewport.setRanges([{ start: 0.5, end: 1.75 }, { start: 2.25, end: 8.5 }]);
 
-    const [row] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10);
+    const [row] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
 
     assert.deepEqual([...row.bins], [0, 0, 2, 4, 1, 0, 0, 0, 0, 0]);
     assert.equal(row.value, 7.5);
@@ -1284,11 +1271,11 @@ test.each([
     }
 ])('mapped targets are placed by their start within axis ranges: $name', async row => {
     const context = await createContext();
-    const { source } = await createMappedSource(context.scopeLine);
+    const { source } = await createMappedSource(context.scope.line);
 
-    context.scopeBreakdown.populationWindow.setRanges(row.ranges);
+    context.scope.breakdown.populationWindow.setRanges(row.ranges);
 
-    const [mapped] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10);
+    const [mapped] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
 
     assert.deepEqual([...mapped.bins], row.expected);
 });
@@ -1296,7 +1283,7 @@ test.each([
 test('allocations of unmapped targets and of targets past the axis add nothing to mapped bins', async () => {
     const context = await createContext();
     const { source } = await createMappedSource(
-        context.scopeLine,
+        context.scope.line,
         new Uint32Array([3, 4, 5, 6, 7]),
         new Uint32Array([0, 0, 0, 1, 2])
     );
@@ -1304,8 +1291,8 @@ test('allocations of unmapped targets and of targets past the axis add nothing t
     source.mappings.timeline._mapping = new Uint32Array([0, 3, 0xffffffff, 1, 2]);
     source.mappings.timeline.nondecreasing = false;
 
-    const [bins] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10);
-    const [summary] = methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 1);
+    const [bins] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
+    const [summary] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 1);
 
     assert.deepEqual([...bins.bins], [0, 0, 3, 6, 7, 0, 0, 0, 0, 0]);
     assert.equal(bins.value, 16);
@@ -1324,14 +1311,14 @@ test.each([
         values: new Uint32Array(30).fill(10),
         samples: new Uint32Array(30)
     }, { start: 100, end: 150 });
-    const axis = context.scopeLine;
+    const axis = context.scope.line;
     const { source } = await createMappedSource(
         axis,
         new Uint32Array(length).fill(1),
         Uint32Array.from({ length }, (_, i) => Math.floor(i / 100)),
         new Uint32Array(length)
     );
-    const wholeAxis = { ...context, scopeViewport: { start: 0, end: 300 } };
+    const wholeAxis = scopeContext(context.scope.breakdown, { start: 0, end: 300 });
     const reads = new Set<number>();
 
     if (row.grouped) {
@@ -1369,8 +1356,8 @@ test('mapped records of whole targets equal event binning across source range cu
     const axisValues = Uint32Array.from({ length: 30 }, () => 1 + random(9));
     const axisSamples = Uint32Array.from(axisValues, () => random(3));
     const context = await createContext({ values: axisValues, samples: axisSamples });
-    const axis = context.scopeLine;
-    const axisViewport = context.scopeBreakdown.populationWindow;
+    const axis = context.scope.line;
+    const axisViewport = context.scope.breakdown.populationWindow;
     const targets = Uint32Array.from({ length: 400 }, () => random(axisValues.length)).sort();
     const weights = Uint32Array.from(targets, () => random(6) === 0 ? 0 : 1 + random(20));
     const samples = Uint32Array.from(targets, () => random(4));
@@ -1393,9 +1380,9 @@ test('mapped records of whole targets equal event binning across source range cu
         { from: 0, to: 1, count: 1 }
     ];
     const binGrid = (grid: typeof grids[number]) => {
-        const scopeViewport = { start: start + total * grid.from, end: start + total * grid.to };
+        const viewport = { start: start + total * grid.from, end: start + total * grid.to };
         const rows = methods.binLineToAxisLine.call(
-            { context: { ...context, scopeViewport } },
+            { context: scopeContext(context.scope.breakdown, viewport) },
             source,
             attribute,
             axis,
@@ -1463,11 +1450,11 @@ test('mapped records of whole targets equal event binning across source range cu
 //
 
 test('allocation attribute rows take dictionary order, entry colors and whole-line totals', async () => {
-    const { profile, line, breakdown } = await createLineFixture({
+    const { line, breakdown } = await createLineFixture({
         type: 'memline',
         values: new Uint32Array([16, 32, 48, 64])
     });
-    const context = { scopeProfile: profile, scopeLine: line, scopeBreakdown: breakdown };
+    const context = scopeContext(breakdown);
     const spaces = [
         { code: 'new', name: 'new_space', color: '#101010' },
         { code: 'old', name: 'old_space', color: '#202020' }
@@ -1534,7 +1521,7 @@ test.each([
     const timeline = await createContext();
     const memline = await createContext({ type: 'memline' });
 
-    memline.scopeLine.attributes = [{ name: 'allocationType', keys: new Uint32Array(3), entries: dictEntries(['array']), dict: ['array'] }];
+    memline.scope.line.attributes = [{ name: 'allocationType', keys: new Uint32Array(3), entries: dictEntries(['array']), dict: ['array'] }];
     assert.deepEqual(methods[method].call({ context: timeline }, 'allocationType'), []);
     assert.deepEqual(methods[method].call({ context: memline }, 'allocationSpace'), []);
 });
@@ -1542,8 +1529,8 @@ test.each([
 test('allocationAttributeRows gives no rows for a memline without populations', async () => {
     const context = await createContext({ type: 'memline' });
 
-    context.scopeLine.attributes = [{ name: 'allocationType', keys: new Uint32Array(3), entries: dictEntries(['array']), dict: ['array'] }];
-    context.scopeLine.breakdowns = [];
+    context.scope.line.attributes = [{ name: 'allocationType', keys: new Uint32Array(3), entries: dictEntries(['array']), dict: ['array'] }];
+    context.scope.line.breakdowns = [];
     assert.deepEqual(methods.allocationAttributeRows.call({ context }, 'allocationType'), []);
 });
 
@@ -1560,13 +1547,13 @@ test.each([
     });
 
     memline.attributes = [{ name: 'allocationType', keys: new Uint32Array(2), entries: dictEntries(['array']), dict: ['array'] }];
-    Object.assign(context.scopeProfile, { memline });
+    Object.assign(context.scope.profile, { memline });
 
     assert.deepEqual(methods[row.method].call({ context }, 'allocationType'), row.expected);
 });
 
 test('column maximums of an attribute are of the line viewport at a column duration, not of a window', async () => {
-    const { profile, line, breakdown } = await createLineFixture({
+    const { line, breakdown } = await createLineFixture({
         type: 'memline',
         values: new Uint32Array([16, 32, 48, 64]),
         attributes: [{
@@ -1576,8 +1563,8 @@ test('column maximums of an attribute are of the line viewport at a column durat
             dict: ['array', 'string']
         }]
     });
-    const context = { scopeProfile: profile, scopeLine: line, scopeBreakdown: breakdown };
-    const windowContext = { ...context, scopeViewport: { start: 0, end: 20 } };
+    const context = scopeContext(breakdown);
+    const windowContext = scopeContext(context.scope.breakdown, { start: 0, end: 20 });
     const columnMax = (columnContext: typeof context) => methods.allocationAttributeColumnMax.call(
         { context: columnContext },
         'allocationType'
@@ -1618,7 +1605,7 @@ test.each([
     {
         name: 'the viewport grid with missing coverage around the line',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         initial: 100,
         events: heapEvents([[130, 'new', 10], [140, 'delete', 10]]),
@@ -1628,7 +1615,7 @@ test.each([
     {
         name: 'the line viewport with boundary and final events',
         options: {},
-        scopeViewport: null,
+        viewport: null,
         count: 5,
         initial: 100,
         events: heapEvents([[130, 'new', 10], [140, 'delete', 10], [150, 'new', 20]]),
@@ -1638,7 +1625,7 @@ test.each([
     {
         name: 'final events of an offset population',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         initial: 100,
         events: heapEvents([[130, 'new', 10], [150, 'new', 10], [225, 'new', 10]]),
@@ -1648,7 +1635,7 @@ test.each([
     {
         name: 'no events',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         initial: 100,
         events: heapEvents([]),
@@ -1658,7 +1645,7 @@ test.each([
     {
         name: 'a viewport after an earlier peak',
         options: { origin: 0, values: new Uint32Array([1000]) },
-        scopeViewport: { start: 400, end: 500 },
+        viewport: { start: 400, end: 500 },
         count: 4,
         initial: 0,
         events: heapEvents([[10, 'new', 1000], [300, 'delete', 900], [425, 'new', 20], [450, 'delete', 10]]),
@@ -1668,7 +1655,7 @@ test.each([
     {
         name: 'events at the viewport start',
         options: {},
-        scopeViewport: { start: 130, end: 140 },
+        viewport: { start: 130, end: 140 },
         count: 2,
         initial: 100,
         events: heapEvents([[120, 'new', 50], [130, 'delete', 30], [130, 'new', 10]]),
@@ -1678,7 +1665,7 @@ test.each([
     {
         name: 'an event at the viewport end, whose bin end is rounded below it',
         options: { origin: 0, values: new Uint32Array([100]) },
-        scopeViewport: { start: 10, end: 15 },
+        viewport: { start: 10, end: 15 },
         count: 3,
         initial: 0,
         events: heapEvents([[15, 'new', 7]]),
@@ -1688,7 +1675,7 @@ test.each([
     {
         name: 'a leading event without a timestamp',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         initial: 100,
         events: heapEvents([[0, 'new', 50], [130, 'new', 10]]),
@@ -1698,7 +1685,7 @@ test.each([
     {
         name: 'events after samples',
         options: { origin: 0, after: 75 },
-        scopeViewport: { start: 0, end: 100 },
+        viewport: { start: 0, end: 100 },
         count: 4,
         initial: 100,
         events: heapEvents([[75, 'new', 20]]),
@@ -1708,7 +1695,7 @@ test.each([
     {
         name: 'an event after the end of the line',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         initial: 100,
         events: heapEvents([[130, 'new', 10], [170, 'new', 20]]),
@@ -1718,7 +1705,7 @@ test.each([
     {
         name: 'a viewport after the line',
         options: {},
-        scopeViewport: { start: 300, end: 400 },
+        viewport: { start: 300, end: 400 },
         count: 4,
         initial: 100,
         events: heapEvents([[130, 'new', 10]]),
@@ -1726,7 +1713,7 @@ test.each([
         total: [0, 0, 0, 0]
     }
 ])('heap events and heap total on $name', async row => {
-    const context = await createContext(row.options, row.scopeViewport);
+    const context = await createContext(row.options, row.viewport);
     const added = methods.binHeapEvents.call({ context }, row.events, 'new', row.count);
     const total = methods.binHeapTotal.call({ context }, row.events, row.count, row.initial);
 
@@ -1735,8 +1722,9 @@ test.each([
 });
 
 test('heap total accepts a null resolved viewport when the line is explicit', async () => {
-    const { scopeLine } = await createContext();
-    const total = methods.binHeapTotal.call({ context: {} }, heapEvents([[130, 'new', 10]]), 5, 100, scopeLine);
+    const { scope } = await createContext();
+    const context = { scope: createRootScope([], null, null, null) };
+    const total = methods.binHeapTotal.call({ context }, heapEvents([[130, 'new', 10]]), 5, 100, scope.line);
 
     assert.deepEqual(Array.from(total), [110, 110, 110, 110, 110]);
 });
@@ -1745,7 +1733,7 @@ test.each([
     {
         name: 'the viewport grid with missing coverage around the line',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         codes: functionCodes([[5, 'Ignition', 0]]),
         compilations: [0, 0, 1, 1, 1, 0, 0, 0, 0, 0],
@@ -1755,7 +1743,7 @@ test.each([
     {
         name: 'a tier change at the end of the line',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         codes: functionCodes([[5, 'Ignition', 0], [25, 'Sparkplug', 0]]),
         compilations: [0, 0, 1, 0, 1, 0, 0, 0, 0, 0],
@@ -1768,7 +1756,7 @@ test.each([
     {
         name: 'the line viewport with tier changes at bin boundaries',
         options: {},
-        scopeViewport: null,
+        viewport: null,
         count: 5,
         codes: functionCodes([[5, 'Ignition', 0], [25, 'Sparkplug', 0]]),
         compilations: [1, 0, 0, 0, 1],
@@ -1778,7 +1766,7 @@ test.each([
     {
         name: 'final events of an offset population',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         codes: functionCodes([[5, 'Ignition', 0], [25, 'Sparkplug', 0], [100, 'Ignition', 0]]),
         compilations: [0, 0, 1, 0, 1, 1, 1, 1, 1, 1],
@@ -1791,7 +1779,7 @@ test.each([
     {
         name: 'no codes',
         options: {},
-        scopeViewport: { start: 100, end: 200 },
+        viewport: { start: 100, end: 200 },
         count: 10,
         codes: functionCodes([]),
         compilations: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -1801,7 +1789,7 @@ test.each([
     {
         name: 'a viewport after the history of a function',
         options: { origin: 100, values: new Uint32Array([1000]) },
-        scopeViewport: { start: 500, end: 600 },
+        viewport: { start: 500, end: 600 },
         count: 4,
         codes: functionCodes([[10, 'Ignition', 0], [300, 'Sparkplug', 0], [425, 'Ignition', 1]]),
         compilations: [1, 1, 1, 1],
@@ -1811,7 +1799,7 @@ test.each([
     {
         name: 'a viewport after all codes',
         options: { origin: 100, values: new Uint32Array([1000]) },
-        scopeViewport: { start: 500, end: 600 },
+        viewport: { start: 500, end: 600 },
         count: 4,
         codes: functionCodes([[10, 'Ignition', 0], [300, 'Sparkplug', 0]]),
         compilations: [0, 0, 0, 0],
@@ -1821,7 +1809,7 @@ test.each([
     {
         name: 'a code at the viewport start',
         options: {},
-        scopeViewport: { start: 130, end: 140 },
+        viewport: { start: 130, end: 140 },
         count: 2,
         codes: functionCodes([[5, 'Ignition', 0]]),
         compilations: [1, 1],
@@ -1831,7 +1819,7 @@ test.each([
     {
         name: 'a code at the viewport end, whose bin end is rounded below it',
         options: { origin: 0, values: new Uint32Array([100]) },
-        scopeViewport: { start: 10, end: 15 },
+        viewport: { start: 10, end: 15 },
         count: 3,
         codes: functionCodes([[15, 'Ignition', 0]]),
         compilations: [0, 0, 1],
@@ -1841,7 +1829,7 @@ test.each([
     {
         name: 'codes after samples',
         options: { origin: 0, after: 75 },
-        scopeViewport: { start: 0, end: 100 },
+        viewport: { start: 0, end: 100 },
         count: 4,
         codes: functionCodes([[75, 'Ignition', 0]]),
         compilations: [0, 0, 1, 1],
@@ -1849,7 +1837,7 @@ test.each([
         tiers: { Ignition: [0, 0, 1, 1] }
     }
 ])('function compilations and states on $name', async row => {
-    const context = await createContext(row.options, row.scopeViewport);
+    const context = await createContext(row.options, row.viewport);
     const compilations = methods.binScriptFunctionCodes.call({ context }, row.codes, row.count);
     const states = methods.binScriptFunctionCodesTotal.call({ context }, row.codes, row.count);
     // Tiers without functions are omitted
@@ -1875,16 +1863,12 @@ test.each([
 test('reads viewport properties outside allocation and counter event loops', async () => {
     const context = await createContext();
     const { source, viewport: sourceViewport } = await createMappedSource(
-        context.scopeLine,
+        context.scope.line,
         new Uint32Array(3000).fill(1),
         Uint32Array.from({ length: 3000 }, (_, i) => Math.floor(i / 1000)),
         new Uint32Array(3000)
     );
-    const ownContext = {
-        scopeLine: source,
-        scopeBreakdown: source.breakdowns[0],
-        scopeViewport: { start: 0, end: 3000 }
-    };
+    const ownContext = scopeContext(source.breakdowns[0], { start: 0, end: 3000 });
     const reads: Map<string, number> = new Map();
     const countReads = (viewport: PopulationFiltered, key: string, name: string) => {
         const value = viewport[key as keyof PopulationFiltered];
@@ -1900,13 +1884,13 @@ test('reads viewport properties outside allocation and counter event loops', asy
 
     for (const key of ['samples', 'values', 'sinkId', 'cumulative', 'ranges']) {
         countReads(sourceViewport, key, `source.${key}`);
-        countReads(context.scopeBreakdown.populationWindow, key, `axis.${key}`);
+        countReads(context.scope.breakdown.populationWindow, key, `axis.${key}`);
     }
 
     for (const compute of [
-        () => methods.binLineToAxisLine.call({ context }, source, null, context.scopeLine, 10),
+        () => methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10),
         () => methods.binLineToAxisLine.call({ context: ownContext }, source, null, source, 10),
-        () => methods.binLineToAxisLine.call({ context }, context.scopeLine, null, context.scopeLine, 10),
+        () => methods.binLineToAxisLine.call({ context }, context.scope.line, null, context.scope.line, 10),
         () => methods.binCallsFromMask.call({ context }, new Uint8Array([1, 1]), 10),
         () => samplesMethods.countSamples.call({ context }, 10)
     ]) {
@@ -1927,7 +1911,7 @@ test.each([1, 10])('aggregations over a recorded grid read events only at its ed
         values: new Uint32Array(30).fill(10),
         samples: new Uint32Array(30)
     }, { start: 0, end: 300 });
-    const axis = context.scopeLine;
+    const axis = context.scope.line;
     const { source, viewport } = await createMappedSource(
         axis,
         Uint32Array.from({ length }, (_, i) => 1 + i % 5),
@@ -1942,11 +1926,7 @@ test.each([1, 10])('aggregations over a recorded grid read events only at its ed
         entries: dictEntries(['a', 'b', 'c']),
         dict: ['a', 'b', 'c']
     };
-    const ownContext = {
-        scopeLine: source,
-        scopeBreakdown: breakdown,
-        scopeViewport: { start: 0, end: viewport.cumulativeEnd }
-    };
+    const ownContext = scopeContext(breakdown, { start: 0, end: viewport.cumulativeEnd });
     const aggregations = [
         (grouping: typeof attribute | null) => methods.binLineToAxisLine.call(
             { context: ownContext },
@@ -2015,7 +1995,7 @@ test('seeks sparse ranges without reading event weights in the gaps', async () =
         samples: new Uint32Array(length),
         values: new Uint32Array(length).fill(10)
     }, { start: 0, end: length * 10 });
-    const { population: base, populationWindow: viewport } = context.scopeBreakdown;
+    const { population: base, populationWindow: viewport } = context.scope.breakdown;
     let reads = 0;
 
     viewport.setRanges([{ start: 100, end: 200 }, { start: 900_000, end: 900_100 }]);
@@ -2035,11 +2015,11 @@ test('seeks sparse ranges without reading event weights in the gaps', async () =
             return Reflect.get(target, property, target);
         }
     });
-    context.scopeLine.values = base.values;
+    context.scope.line.values = base.values;
 
     for (const compute of [
         () => methods.binCallsFromMask.call({ context }, new Uint8Array([1]), 500),
-        () => methods.binLineToAxisLine.call({ context }, context.scopeLine, null, context.scopeLine, 500),
+        () => methods.binLineToAxisLine.call({ context }, context.scope.line, null, context.scope.line, 500),
         () => samplesMethods.countSamples.call({ context }, 500),
         () => samplesMethods.countSamplesDiscrete.call({ context }, 500, undefined)
     ]) {
@@ -2057,7 +2037,7 @@ test.skipIf(!process.env.CPUPRO_BIN_BENCH)('measures viewport binning on seven m
         samples: new Uint32Array(70_000),
         values: new Uint32Array(70_000).fill(100)
     }, { start: 0, end: length });
-    const axis = context.scopeLine;
+    const axis = context.scope.line;
     const { source, viewport } = await createMappedSource(
         axis,
         new Uint32Array(length).fill(1),
@@ -2066,11 +2046,7 @@ test.skipIf(!process.env.CPUPRO_BIN_BENCH)('measures viewport binning on seven m
     );
     const base = viewport.population;
     const [ownBreakdown] = source.breakdowns;
-    const ownContext = {
-        scopeLine: source,
-        scopeBreakdown: ownBreakdown,
-        scopeViewport: context.scopeViewport
-    };
+    const ownContext = scopeContext(ownBreakdown, context.scope.viewport);
     const dict = Array.from({ length: 16 }, (_, i) => String(i));
     const attribute = { name: 'allocationType', keys: base.samples, entries: dictEntries(dict), dict } as const;
     const mask = new Uint8Array(16).fill(1);

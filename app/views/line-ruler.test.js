@@ -3,6 +3,7 @@ import { test } from 'vitest';
 import { createRulerHarness } from '../../test/helpers/ruler.js';
 import { createLineFixture, createProfileFixture, denseValues, joinSession } from '../../test/fixtures/profile.js';
 import { resolveScopeProfileLine } from '../jora/profile.js';
+import { createRootScope, deriveScope } from '../jora/scope.js';
 import { createState, rangeToSegments } from './ruler-range.js';
 import { binsPerColumn } from './bins-histogram/index.js';
 import { lineViewportBounds, lineZoom, setLineZoom, subscribeLineZoom } from '../jora/viewport.js';
@@ -25,6 +26,7 @@ evaluateModule(new URL('./line-ruler.js', import.meta.url), {
     },
     require: () => ({
         resolveScopeProfileLine,
+        deriveScope,
         lineViewportBounds,
         lineZoom,
         setLineZoom,
@@ -39,11 +41,20 @@ evaluateModule(new URL('./line-ruler.js', import.meta.url), {
 const data = { data: true };
 // A line formats the labels of its rulers
 const timelineScope = {
-    scopeLine: {
-        type: 'timeline',
-        formatScaleValue: String
+    scope: {
+        line: {
+            type: 'timeline',
+            formatScaleValue: String
+        }
     }
 };
+
+// The context of a page: the scope of a profile and its timeline
+function profileContext(profile) {
+    return {
+        scope: createRootScope([], profile, 'timeline', null)
+    };
+}
 
 // Renders a line ruler of the width with a harness, keeping the forwarded config and the API of the ruler
 function mount(harness, props, context, width = 100) {
@@ -120,10 +131,7 @@ async function createZoomFixture() {
 
     joinSession([profile, other.profile]);
 
-    const context = {
-        primaryProfile: profile,
-        data: { profiles: [profile, other.profile] }
-    };
+    const context = profileContext(profile);
 
     return { line: profile.timeline, context };
 }
@@ -195,7 +203,7 @@ test.each([
 ])('the second label of a %s over %o is %s', async (line, range, label) => {
     const { profile } = await createProfileFixture();
     const harness = createRulerHarness();
-    const { element } = mount(harness, { line, range }, { primaryProfile: profile });
+    const { element } = mount(harness, { line, range }, profileContext(profile));
 
     assert.equal(harness.labels(element)[1], label);
 });
@@ -205,9 +213,11 @@ test('labels are values of the line on the scale: from its start, with its lengt
     const harness = createRulerHarness();
     const formatScaleValue = (value, scaleLength, step) => `${value}/${scaleLength}/${step}`;
     const scope = {
-        scopeLine: {
-            type: 'other',
-            formatScaleValue
+        scope: {
+            line: {
+                type: 'other',
+                formatScaleValue
+            }
         }
     };
     const { element } = mount(harness, { range: [100, 200] }, scope);
@@ -222,7 +232,7 @@ test.each([
     ['memline', 100_000, 25_000, '25Kb']
 ])('a label of a %s over %s without a step for %s is %s', async (line, range, value, label) => {
     const { profile } = await createProfileFixture();
-    const { config } = mount(createRulerHarness(), { line, range }, { primaryProfile: profile });
+    const { config } = mount(createRulerHarness(), { line, range }, profileContext(profile));
 
     assert.equal(config.formatLabel(value, { start: 0, end: range }), label);
 });
@@ -248,7 +258,7 @@ test.each([
 
     line.zoom.selection.setRange(origin + zoom[0], origin + zoom[1]);
 
-    const { element } = mount(harness, { line: type, zoom: true }, { primaryProfile: profile, data: { profiles } });
+    const { element } = mount(harness, { line: type, zoom: true }, profileContext(profile));
 
     assert.deepEqual(harness.labels(element).slice(0, 3), labels);
 });
@@ -270,7 +280,7 @@ test.each([
     };
 
     line.zoom.selection.setRange(bounds.start + 10, bounds.start + 30);
-    mount(harness, props, { primaryProfile: profile });
+    mount(harness, props, profileContext(profile));
 
     const context = hoverDetails(harness, details, 50);
 
@@ -326,7 +336,7 @@ test.each([
 
         manager.setRanges(row.selection);
 
-        const { api } = mount(harness, props, { primaryProfile: profile });
+        const { api } = mount(harness, props, profileContext(profile));
 
         harness.move(40);
         harness.showTooltip();
@@ -336,7 +346,7 @@ test.each([
         assert.deepEqual({ timeStart, timeEnd, segmentStart, segmentEnd }, row.expected);
         assert.deepEqual([details.context.labelStart, details.context.labelEnd], [timeStart, timeEnd]);
         assert.equal(details.context.duration, 30);
-        assert.equal(resolveScopeProfileLine(null, details.context), profile.timeline);
+        assert.equal(details.context.scope.line, profile.timeline);
         assert.equal('segmentStart' in api.state, false);
     }
 );
@@ -601,10 +611,10 @@ const gridOfSegments = {
     segments: 64
 };
 const gridOfWindow = {
-    window: { value: { scopeViewport: { start: 10, end: 42 }, binCount: 64 } }
+    window: { value: { scope: { viewport: { start: 10, end: 42 } }, binCount: 64 } }
 };
 const gridOfLaterWindow = {
-    window: { value: { scopeViewport: { start: 26, end: 42 }, binCount: 16 } }
+    window: { value: { scope: { viewport: { start: 26, end: 42 } }, binCount: 16 } }
 };
 
 test.each([
@@ -641,7 +651,7 @@ test.each([
 
     profile.timeline.zoom.selection.setRange(row.zoom.start, row.zoom.end);
 
-    const { api } = mount(createRulerHarness(), props, { primaryProfile: profile }, 8);
+    const { api } = mount(createRulerHarness(), props, profileContext(profile), 8);
 
     assert.deepEqual(Array.from(api.state.segments), row.segments);
 });
@@ -650,13 +660,13 @@ test.each([
 test.each([26.1, 28, 31.5])('a zoomed ruler over a window from 10 to %s equal to the zoom has 500 columns', async end => {
     const { profile } = await createProfileFixture();
     const props = {
-        window: { value: { scopeViewport: { start: 10, end }, binCount: 2000 } },
+        window: { value: { scope: { viewport: { start: 10, end } }, binCount: 2000 } },
         zoom: true
     };
 
     profile.timeline.zoom.selection.setRange(10, end);
 
-    const { api } = mount(createRulerHarness(), props, { primaryProfile: profile }, 1000);
+    const { api } = mount(createRulerHarness(), props, profileContext(profile), 1000);
 
     assert.equal(api.state.segments.length, 501);
 });
@@ -678,12 +688,14 @@ test.each([
         };
 
         profile.timeline.zoom.selection.setRange(zoom.start, zoom.end);
-        mount(harness, props, { primaryProfile: profile, scopeViewport: 'outer' }, 8);
+        const outer = profileContext(profile).scope;
+
+        mount(harness, props, { scope: deriveScope(outer, { viewport: { start: 0, end: 100 } }) }, 8);
 
         const context = hoverDetails(harness, details, x);
 
         assert.deepEqual(binsOf(context), bins);
-        assert.deepEqual(context.scopeViewport, { start: 10, end: 42 });
+        assert.deepEqual(context.scope.viewport, { start: 10, end: 42 });
         assert.equal(context.binCount, 64);
     }
 );
@@ -701,7 +713,7 @@ test('a new window value gives a zoomed ruler its grid', async () => {
 
     line.zoom.selection.setRange(13, 29);
 
-    const { api } = mount(harness, props, { primaryProfile: profile }, 8);
+    const { api } = mount(harness, props, profileContext(profile), 8);
 
     // 8 of the 16 bins of the new window across 8 pixels merge by 2
     window.value = gridOfLaterWindow.window.value;
@@ -711,6 +723,6 @@ test('a new window value gives a zoomed ruler its grid', async () => {
     const context = hoverDetails(harness, details, 2.5);
 
     assert.deepEqual(binsOf(context), [4, 5, 4, 6]);
-    assert.deepEqual(context.scopeViewport, { start: 26, end: 42 });
+    assert.deepEqual(context.scope.viewport, { start: 26, end: 42 });
     assert.equal(context.binCount, 16);
 });

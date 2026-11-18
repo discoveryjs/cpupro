@@ -1,17 +1,13 @@
 import { Metric, ProfileLine, ProfileLineBreakdown, ProfileLineType } from '../prepare/lines/types.js';
 import { Profile } from '../prepare/profile.mjs';
 import { isRange, type Range } from '../prepare/computations/coordinates.js';
-import { lineViewport } from './viewport.js';
+import type { Scope } from './scope.js';
 
 type Method = (this: { context: MethodContext }, ...args: unknown[]) => unknown;
 type MethodContext = {
-    primaryProfile: Profile | null;
     primaryLineType: ProfileLineType;
     primaryBreakdownKind: string | null;
-    scopeProfile: Profile | null;
-    scopeLine: ProfileLine | null;
-    scopeBreakdown: ProfileLineBreakdown | null;
-    scopeViewport?: Range | null;
+    scope: Scope;
     data: null | {
         profiles: Profile[];
     };
@@ -66,7 +62,7 @@ function isProfileLineBreakdown(breakdown: unknown): breakdown is ProfileLineBre
 }
 
 function getScopeProfile(context: MethodContext): Profile | null {
-    return context.scopeProfile || context.primaryProfile;
+    return context.scope.profile;
 }
 
 export function getProfileOrScopeProfile(profile: unknown, context: MethodContext): Profile | null {
@@ -100,7 +96,7 @@ export function resolveScopeProfileLine(
     let resolvedLine: ProfileLine | null = null;
 
     if (!line) {
-        resolvedLine = context.scopeLine || getProfilePrimaryLine(context);
+        resolvedLine = context.scope.line;
     } else if (typeof line === 'string') {
         resolvedLine = getScopeProfile(context)?.[line] ?? null;
     } else if (isProfileLine(line)) {
@@ -114,12 +110,7 @@ export function resolveScopeViewport(viewport: unknown, context: MethodContext):
     let resolvedViewport: Range | null = null;
 
     if (!viewport) {
-        if (isRange(context.scopeViewport)) {
-            resolvedViewport = context.scopeViewport;
-        } else {
-            const line = resolveScopeProfileLine(null, context);
-            resolvedViewport = line ? lineViewport(line) : null;
-        }
+        resolvedViewport = context.scope.viewport;
     } else if (isRange(viewport)) {
         resolvedViewport = viewport;
     }
@@ -135,7 +126,9 @@ export function resolveScopeProfileLineBreakdown(
     let resolvedBreakdown: ProfileLineBreakdown | null = null;
 
     if (!breakdown) {
-        resolvedBreakdown = context.scopeBreakdown || getProfileLineBreakdown(context, line);
+        resolvedBreakdown = line
+            ? getProfileLineBreakdown(context, line, context.scope.requests.breakdown)
+            : context.scope.breakdown;
     } else if (typeof breakdown === 'string') {
         resolvedBreakdown = resolveScopeProfileLine(line, context)?.breakdowns
             .find(p => p.kind === breakdown) ?? null;
@@ -159,18 +152,6 @@ export const assertions: Record<string, Method> = {
 };
 
 export const methods: Record<string, Method> = {
-    scopeViewport() {
-        return resolveScopeViewport(null, this.context);
-    },
-    scopeProfile() {
-        return getScopeProfile(this.context);
-    },
-    scopeLine(_: unknown, lineType: string | null = null) {
-        return this.context.scopeLine || getProfilePrimaryLine(this.context, null, lineType);
-    },
-    scopeBreakdown(_: unknown, breakdownKind: string | null = null) {
-        return this.context.scopeBreakdown || getProfileLineBreakdown(this.context, null, breakdownKind);
-    },
     primaryLine(profile: Profile) {
         return getProfilePrimaryLine(this.context, profile);
     },

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { allocationAttributes, findBreakdown, scopeContext } from './lines.js';
 import { createLineFixture, createProfileFixture } from './profile.js';
+import { lineViewport } from '../../app/jora/viewport.js';
 
 type LifespanAttribute = {
     values: ArrayLike<number>;
@@ -37,11 +38,11 @@ test('the scope context of a breakdown is of its line and profile', async () => 
     const { profile, line, breakdown } = await createLineFixture();
     const viewport = { start: 5, end: 15 };
 
-    const context = scopeContext(breakdown, viewport);
+    const { scope } = scopeContext(breakdown, viewport);
 
-    assert.equal(context.scopeViewport, viewport);
-    assert.equal(context.scopeLine, line);
-    assert.equal(context.scopeProfile, profile);
-    assert.equal(context.scopeBreakdown, breakdown);
-    assert.equal(scopeContext(breakdown).scopeViewport, null);
+    assert.equal(scope.viewport, viewport);
+    assert.equal(scope.line, line);
+    assert.equal(scope.profile, profile);
+    assert.equal(scope.breakdown, breakdown);
+    assert.deepEqual(scopeContext(breakdown).scope.viewport, lineViewport(line));
 });

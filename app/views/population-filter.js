@@ -30,10 +30,10 @@ discovery.view.define('population-filter-button', function(el, config, data, con
             'text:"Filters"',
             {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeLine().filters',
+                metrics: '=#.scope.line.filters',
                 content: {
                     view: 'text-numeric',
-                    data: 'scopeLine().filters.attributeFilters().[filterActive()].size()',
+                    data: '#.scope.line.filters.attributeFilters().[filterActive()].size()',
                     className: '=$ ? "appbar__filter-count active" : "appbar__filter-count"',
                     text: '=$ or "none"'
                 }

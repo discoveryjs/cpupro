@@ -12,13 +12,13 @@ const pageContent = [
 
     {
         view: 'subject-with-nested-timeline',
-        data: '{ subject: @, tree: scopeBreakdown().categories.all.nodes }'
+        data: '{ subject: @, tree: #.scope.breakdown.categories.all.nodes }'
     },
 
     {
         view: 'update-on-line-metrics-changes',
-        metrics: '=scopeBreakdown().categories.filtered.dict',
-        content: `page-indicator-metrics:scopeBreakdown().categories | {
+        metrics: '=#.scope.breakdown.categories.filtered.dict',
+        content: `page-indicator-metrics:#.scope.breakdown.categories | {
             full: all.dict.entries[=>entry = @],
             filtered: filtered.dict.entries[=>entry = @]
         }`
@@ -33,11 +33,11 @@ const pageContent = [
             { view: 'block', className: 'text-divider' },
             {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeBreakdown().categories.filtered.dict',
-                content: 'metric:scopeBreakdown().categories.filtered.dict.entries[=>entry=@].nestedValue'
+                metrics: '=#.scope.breakdown.categories.filtered.dict',
+                content: 'metric:#.scope.breakdown.categories.filtered.dict.entries[=>entry=@].nestedValue'
             }
         ],
-        content: `nested-timings-tree:scopeBreakdown() | {
+        content: `nested-timings-tree:#.scope.breakdown | {
             subject: @,
             tree: categories.tree,
             metrics: callFrames.filtered.dict
@@ -55,8 +55,8 @@ const pageContent = [
                 'text:"Packages "',
                 {
                     view: 'update-on-line-metrics-changes',
-                    data: 'scopeBreakdown().packages.filtered.dict.entries.[entry.category = @]',
-                    metrics: '=scopeBreakdown().packages.filtered.dict',
+                    data: '#.scope.breakdown.packages.filtered.dict.entries.[entry.category = @]',
+                    metrics: '=#.scope.breakdown.packages.filtered.dict',
                     content: 'sampled-count-total{ count(=> totalValue?), total: size() }'
                 }
             ],
@@ -64,7 +64,7 @@ const pageContent = [
                 view: 'content-filter',
                 className: 'table-content-filter',
                 data: `
-                    scopeBreakdown() | callFrames.filtered.dict.entries
+                    #.scope.breakdown | callFrames.filtered.dict.entries
                         .[entry.category = @]
                         .group(=> entry.module)
                         .zip(=> key, modules.filtered.dict.entries, => entry)
@@ -76,7 +76,7 @@ const pageContent = [
                 content: {
                     view: 'update-on-line-metrics-changes',
                     data: '.[package.entry.name ~= #.filter]',
-                    metrics: '=scopeBreakdown().packages.filtered.dict',
+                    metrics: '=#.scope.breakdown.packages.filtered.dict',
                     content: {
                         view: 'table',
                         data: `.({
@@ -135,8 +135,8 @@ const pageContent = [
             'text:"Modules "',
             {
                 view: 'update-on-line-metrics-changes',
-                data: 'scopeBreakdown().modules.filtered.dict.entries.[entry.category = @]',
-                metrics: '=scopeBreakdown().modules.filtered.dict',
+                data: '#.scope.breakdown.modules.filtered.dict.entries.[entry.category = @]',
+                metrics: '=#.scope.breakdown.modules.filtered.dict',
                 content: 'sampled-count-total{ count(=> totalValue?), total: size() }'
             }
         ],
@@ -144,7 +144,7 @@ const pageContent = [
             view: 'content-filter',
             className: 'table-content-filter',
             data: `
-                scopeBreakdown() | callFrames.filtered.dict.entries
+                #.scope.breakdown | callFrames.filtered.dict.entries
                     .[entry.category = @]
                     .group(=> entry.module)
                     .zip(=> key, modules.filtered.dict.entries, => entry)
@@ -154,7 +154,7 @@ const pageContent = [
             content: {
                 view: 'update-on-line-metrics-changes',
                 data: '.[name ~= #.filter]',
-                metrics: '=scopeBreakdown().modules.filtered.dict',
+                metrics: '=#.scope.breakdown.modules.filtered.dict',
                 content: {
                     view: 'table',
                     data: `
@@ -184,7 +184,7 @@ const pageContent = [
     {
         view: 'flamechart-expand',
         ...sessionExpandState('category-flame-graphs', true),
-        tree: '=scopeBreakdown().categories.tree',
+        tree: '=#.scope.breakdown.categories.tree',
         value: '='
     },
 
@@ -193,8 +193,7 @@ const pageContent = [
 
 discovery.page.define('category', {
     view: 'switch',
-    context: '{ ...#, scopeProfile: #.primaryProfile }',
-    data: '#.scopeProfile.categories[=>name = #.id]',
+    data: '#.scope.profile.categories[=>name = #.id]',
     content: [
         { when: 'no $', content: {
             view: 'alert-warning',

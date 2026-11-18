@@ -216,10 +216,10 @@ const objectGroups = [
 ];
 
 // The objects held by the functions of a dictionary entry of a kind (module, package, category, callFrame) in the heap
-// snapshots of the scope profile's session
+// snapshots of the scope session
 export const heapSnapshotHoldersExpand = kind => ({
     view: 'expand',
-    when: '#.scopeProfile.thread.process.session.heapSnapshots',
+    when: '#.scope.session.heapSnapshots',
     className: 'trigger-outside',
     ...sessionExpandState('heap-snapshot-holders', true),
     header: 'text:"Heap snapshot objects held"',
@@ -227,7 +227,7 @@ export const heapSnapshotHoldersExpand = kind => ({
         view: 'list',
         data: `
             $subject: $;
-            #.scopeProfile.thread.process.session.heapSnapshots.({
+            #.scope.session.heapSnapshots.({
                 heapSnapshot: $,
                 index: #.data.heapSnapshots.indexOf($),
                 holders: heapSnapshotHolders("${kind}", $subject)

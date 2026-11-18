@@ -108,7 +108,7 @@ For direct use of the built model:
 import { model } from './build/cpupro-model-script.js';
 
 await model.loadDataFromFile('./app/demo/chromium.jsonxl');
-await model.queryChain('scopeBreakdown().callFrames.all.dict.entries[:2]')
+await model.queryChain('#.scope.breakdown.callFrames.all.dict.entries[:2]')
         .renderToConsole({ view: 'struct', expanded: 2, limit: 10 });
 ```
 
@@ -162,8 +162,8 @@ Script queries provide `consoleLog()` independently of the text views. It calls
 Node's `console.log(value, ...args)` and returns the original receiver unchanged:
 
 ```js
-await model.queryChain('scopeProfile().consoleLog().name');
-await model.queryChain('scopeBreakdown().callFrames.all.dict.entries[:2].consoleLog("top entries")');
+await model.queryChain('#.scope.profile.consoleLog().name');
+await model.queryChain('#.scope.breakdown.callFrames.all.dict.entries[:2].consoleLog("top entries")');
 ```
 
 Additional arguments follow the receiver in the console call. Values are passed

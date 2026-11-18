@@ -3,6 +3,7 @@ import { test, vi } from 'vitest';
 import jora from 'jora';
 import * as scriptFunctions from '../prepare/misc/script-function-resolution.js';
 import { methods } from '../jora/index.mjs';
+import { createRootScope } from '../jora/scope.js';
 import { createScript } from '../prepare/preprocessing/scripts.js';
 import { prepareCompilationSubjects, processScriptCompilation } from '../prepare/preprocessing/script-compilation.js';
 import { createCompilationRecord } from '../../test/fixtures/compilation.js';
@@ -98,13 +99,13 @@ test.each([
     ['with UTF-16 storage only', { utfOnly: true }, ['utf16.js']]
 ])('the scripts of the scope thread are listed %s', async (_, options, urls) => {
     const thread = createScriptsThread();
-    const rows = await listScripts({ primaryProfile: { thread }, ...options });
+    const rows = await listScripts({ scope: createRootScope([], { thread }, null, null), ...options });
 
     assert.deepEqual(rows.map(row => row.script.url), urls);
 });
 
 test('a scope profile without a thread lists no scripts', async () => {
-    assert.deepEqual(await listScripts({ primaryProfile: null }), []);
+    assert.deepEqual(await listScripts({ scope: createRootScope([], null, null, null) }), []);
 });
 
 test('the preparation stage parses the listed scripts and resolves to their entries', async () => {
@@ -119,7 +120,7 @@ test('the preparation stage parses the listed scripts and resolves to their entr
     parser.mockImplementation(parse);
 
     try {
-        const entries = query(prepare.data)(null, { primaryProfile: { thread }, filter: /^utf/ });
+        const entries = query(prepare.data)(null, { scope: createRootScope([], { thread }, null, null), filter: /^utf/ });
 
         assert.ok(entries instanceof Promise);
 
@@ -129,7 +130,7 @@ test('the preparation stage parses the listed scripts and resolves to their entr
         assert.equal(resolved[0], thread.scripts[2]);
         assert.deepEqual(parsed, ['utf16.js']);
 
-        await query(prepare.data)(null, { primaryProfile: { thread }, originals: true });
+        await query(prepare.data)(null, { scope: createRootScope([], { thread }, null, null), originals: true });
         assert.deepEqual(parsed, ['utf16.js', 'latin1.js', 'utf16.js', 'missing.js', 'original.ts']);
     } finally {
         parser.mockResolvedValue(undefined);
@@ -138,7 +139,7 @@ test('the preparation stage parses the listed scripts and resolves to their entr
 
 test('a script without source is listed with unavailable sizes', async () => {
     const thread = createScriptsThread();
-    const rows = await listScripts({ primaryProfile: { thread }, filter: /^missing/ });
+    const rows = await listScripts({ scope: createRootScope([], { thread }, null, null), filter: /^missing/ });
 
     assert.deepEqual(rows.map(row => [row.byteLength, row.bytesPerChar, row.functions, row.compiledBytes]), [
         [null, null, null, null]
@@ -154,14 +155,14 @@ test('compiled bytes are observed for listed scripts of a thread with compilatio
     idle.originals = [original];
     thread.scripts.push({ script: idle, compilation: null });
 
-    const rows = await listScripts({ primaryProfile: { thread }, originals: true });
+    const rows = await listScripts({ scope: createRootScope([], { thread }, null, null), originals: true });
 
     // Own bytes of a function span from its parameters to its end, "() {}"
     assert.deepEqual(rows.map(row => row.compiledBytes), [5, 0, null]);
 
     thread.compilations = [];
 
-    assert.deepEqual((await listScripts({ primaryProfile: { thread } })).map(row => row.compiledBytes), [null, null]);
+    assert.deepEqual((await listScripts({ scope: createRootScope([], { thread }, null, null) })).map(row => row.compiledBytes), [null, null]);
 });
 
 test.each([
@@ -171,11 +172,11 @@ test.each([
 ])('a shared script shows its compilation in the scope thread: %s', async (_, stage, compiledBytes, state) => {
     const shared = parsedScript(1, 'shared.js', 'function shared() {}');
     const functions = query(findColumn(table, 'Functions').details.data);
-    const context = { primaryProfile: { thread: createThread(shared, 'CompileFunction') } };
+    const context = { scope: createRootScope([], { thread: createThread(shared, 'CompileFunction') }, null, null) };
 
     // The script is listed for a thread where it's compiled first
     await listScripts(context);
-    context.primaryProfile = { thread: createThread(shared, stage) };
+    context.scope = createRootScope([], { thread: createThread(shared, stage) }, null, null);
 
     const [scriptRow] = await listScripts(context);
 

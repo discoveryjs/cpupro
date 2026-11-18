@@ -4,8 +4,8 @@ import { withScopeValue, scopeValueContent, scopeBinsContext } from './scope-val
 
 // Heap sizes are binned for the line window, histograms follow it. Totals are of the line viewport: the range
 // of heap sizes (peaks of bins of the same size as the window bins) and the sums of allocated and released sizes
-export const histHeapTotal = withScopeValue('heapScope', '=scopeLine().viewport', `
-    scopeProfile().heap | events ? {
+export const histHeapTotal = withScopeValue('heapScope', '=#.scope.line.viewport', `
+    #.scope.profile.heap | events ? {
         $totalHeapSize: events.binHeapTotal(#.binCount, capacity);
 
         minTotal: $totalHeapSize.min(),
@@ -14,7 +14,7 @@ export const histHeapTotal = withScopeValue('heapScope', '=scopeLine().viewport'
         deleteTotal: events.binHeapEvents("delete", #.binCount).sum()
     }
 `, withLineWindowValue('heapBins', `
-    scopeProfile().heap | events ? {
+    #.scope.profile.heap | events ? {
         $new: events.binHeapEvents("new", #.binCount);
         $delete: events.binHeapEvents("delete", #.binCount);
 
@@ -27,7 +27,7 @@ export const histHeapTotal = withScopeValue('heapScope', '=scopeLine().viewport'
     when: '#.scope.scale.kind = "time"',
     ...sessionExpandState('default-timelines-heap', false, '$'),
     data: `
-        $profile: scopeProfile();
+        $profile: #.scope.profile;
         $profile.heap | events ? {
             available,
             extent: $profile.timeline.timestampExtent(events[-1].tm, 0)

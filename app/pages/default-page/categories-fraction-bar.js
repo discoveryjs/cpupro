@@ -1,12 +1,12 @@
 // Segments follow the viewport and filters in the order of categories over the whole line
 export const categoriesFractionBars = {
     view: 'update-on-line-metrics-changes',
-    metrics: '=scopeBreakdown().populationViewport',
+    metrics: '=#.scope.breakdown.populationViewport',
     debounce: true,
     content: {
         view: 'fractions-bar',
         data: `
-            $breakdown: scopeBreakdown();
+            $breakdown: #.scope.breakdown;
             $values: $breakdown.categories.dimensionSampleTotals($breakdown.populationViewport);
             $total: $values.sum(=> value);
 

@@ -8,10 +8,10 @@ export function withLineWindow(config) {
     return {
         view: 'line-metrics-value',
         name: 'lineWindow',
-        metrics: '=scopeBreakdown().populationWindow',
+        metrics: '=#.scope.breakdown.populationWindow',
         value: `
-            $window: scopeLine().lineWindow();
-            { ...#, scopeViewport: $window, binCount: 2000.binCount($window) }
+            $window: #.scope.line.lineWindow();
+            { ...#, scope({ viewport: $window }), binCount: 2000.binCount($window) }
         `,
         ...config
     };
@@ -38,7 +38,7 @@ export function lineWindowHistogram(valueName, data, config) {
             view: 'line-histogram',
             zoom: true,
             data,
-            viewport: '=#.lineWindow.value.scopeViewport',
+            viewport: '=#.lineWindow.value.scope.viewport',
             ...config
         }
     };

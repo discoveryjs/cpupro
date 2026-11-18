@@ -44,7 +44,7 @@ const defaultTooltipContent = [
                 { view: 'block', content: [
                     {
                         view: 'context',
-                        data: 'scopeProfile().codesByCallFrame[=> callFrame = @]',
+                        data: '#.scope.profile.codesByCallFrame[=> callFrame = @]',
                         whenData: 'hotness = "hot" or hotness = "warm"',
                         content: ['code-hotness-icon:topTier', 'text:" "']
                     },

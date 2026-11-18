@@ -1,8 +1,8 @@
 discovery.page.define('samples', {
     view: 'context',
-    context: '{ ...#, scopeViewport: scopeLine().lineExtent() }',
+    context: '{ ...#, scope({ viewport: #.scope.line.lineExtent() }) }',
     data: `{
-        $line: scopeLine();
+        $line: #.scope.line;
         $totalValue: $line.axisTotal;
         $binCount: 500;
         $sampleBins: $binCount.countSamples();
@@ -24,20 +24,20 @@ discovery.page.define('samples', {
         {
             view: 'block',
             content: [
-                'text:"Samples: " + scopeBreakdown().population.samples.size()',
+                'text:"Samples: " + #.scope.breakdown.population.samples.size()',
                 'text:" / Bins: " + binCount',
                 'text:" / Bin size: " + (totalValue / binCount).toFixed(1)',
-                'text:" / Expected samples per bin: " + (scopeBreakdown().population.samples.size() / binCount).toFixed(1)',
+                'text:" / Expected samples per bin: " + (#.scope.breakdown.population.samples.size() / binCount).toFixed(1)',
                 'text:" / Actual samples per bin: " + (sampleDiscreteBins | { min(), max() } | `${min} ... ${max}`)',
-                'struct:scopeBreakdown().population.values'
+                'struct:#.scope.breakdown.population.values'
             ]
         },
         {
             view: 'block',
             content: [
-                'text:"Sampling interval: " + scopeLine().sourceInfo.samplesInterval',
+                'text:"Sampling interval: " + #.scope.line.sourceInfo.samplesInterval',
                 'html:"<br>"'
-                // 'text:"Estimated sampling interval: " + scopeLine().timeDeltas.estimateSamplingInterval().toFixed(0)'
+                // 'text:"Estimated sampling interval: " + #.scope.line.timeDeltas.estimateSamplingInterval().toFixed(0)'
             ]
         },
         {
@@ -47,7 +47,7 @@ discovery.page.define('samples', {
                 {
                     view: 'line-ruler',
                     labels: 'top',
-                    range: '=scopeViewport()',
+                    range: '=#.scope.viewport',
                     segments: '=binCount',
                     rangeManager: '=line.range.selection',
                     details: [

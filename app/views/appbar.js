@@ -12,14 +12,14 @@ discovery.view.define('appbar', [
         {
             view: 'toggle-group',
             className: 'appbar__switch appbar__breakdown-switch',
-            data: 'scopeLine().breakdowns.kind.sort()',
+            data: '#.scope.line.breakdowns.kind.sort()',
             // whenData: 'size() > 1',
             value: '=#.primaryBreakdownKind',
             onChange: '==>"selectPrimaryBreakdown".callAction($)'
         },
         {
             view: 'population-filter-button',
-            when: 'scopeBreakdown()'
+            when: '#.scope.breakdown'
         },
         {
             view: 'block',

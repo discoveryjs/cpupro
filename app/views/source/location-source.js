@@ -3,7 +3,7 @@ discovery.view.define('location-source', {
     className: '=syntax = "js" ? "cpupro-source" : "cpupro-source unavailable"',
     actionCopySource: false,
     data: `{
-        $scopeBreakdown: scopeBreakdown();
+        $scopeBreakdown: #.scope.breakdown;
         $line: $scopeBreakdown.line;
         $locations: $scopeBreakdown | locations or callFrames;
         $locationValues: #.nonFilteredTimings
@@ -35,7 +35,7 @@ discovery.view.define('location-source', {
             content: [$misattributedMessage, {
                 view: 'table',
                 data: \`
-                    $tree: scopeBreakdown() | locations or callFrames | filtered.nodes;
+                    $tree: #.scope.breakdown | locations or callFrames | filtered.nodes;
                     $tree
                         .select("nodes", value.entry).node.nodeIndex
                         .($tree.select("children", $))

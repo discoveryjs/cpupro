@@ -4,7 +4,7 @@ import { withLineWindowValue, lineWindowHistogram } from '../../views/misc/line-
 // Code states are binned for the line window, the values derived from them follow it. Tier rows are the tiers
 // of the codes and their shares are of all functions by their top tier, so they don't depend on the window
 export const histCodes = withLineWindowValue('codeBins', `
-    scopeProfile() | codes |? {
+    #.scope.profile | codes |? {
         $codes: sort(tm asc);
         $totalBins: $codes.binScriptFunctionCodesTotal(#.binCount);
 
@@ -17,7 +17,7 @@ export const histCodes = withLineWindowValue('codeBins', `
     when: '#.scope.scale.kind = "time"',
     ...sessionExpandState('default-code-tiers', false, '$'),
     data: `
-        $profile: scopeProfile();
+        $profile: #.scope.profile;
         $profile | codes |? {
             $countByTopTier: $profile.codesByCallFrame.group(=> topTier).({ tier: key, count: value.size() });
             $codes: sort(tm asc);

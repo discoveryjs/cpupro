@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { methods } from './index.mjs';
+import { createRootScope } from './scope.js';
 import { createProfileFixture } from '../../test/fixtures/profile.js';
 import { dictEntries, findBreakdown } from '../../test/fixtures/lines.js';
 import type {
@@ -133,7 +134,7 @@ test.each([
 
 test('without a profile the matrix is of the scope profile', async () => {
     const { profile, nodes, population } = await createNodesMatrix([0, 4, 4]);
-    const context = { scopeProfile: profile };
+    const context = { scope: createRootScope([], profile, null, null) };
     const rows = methods.allocationsMatrix.call({ context }, nodes, population, () => true, undefined);
 
     assert.deepEqual(rows.map(row => row.total.sum), [96, 64]);

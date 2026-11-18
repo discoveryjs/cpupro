@@ -4,7 +4,7 @@ import { valueCols } from './common.js';
 discovery.page.define('packages', [
     {
         view: 'context',
-        data: 'scopeBreakdown().packages.filtered.dict',
+        data: '#.scope.breakdown.packages.filtered.dict',
         modifiers: [
             allPageHeader([
                 'h1:"All packages"',

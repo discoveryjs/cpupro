@@ -1,4 +1,4 @@
-// input: scopeProfile
+// input: #.scope.profile
 const viewportNote = '\\n\\nIn the viewport, for the samples accepted by the filters.';
 
 export const pageIndicators = {
@@ -28,16 +28,16 @@ export const pageIndicators = {
                         'The number of samples in the viewport accepted by the filters.',
                         'Each sample represents the CPU\'s state, including the call stack, at a specific time interval, revealing which functions are executing at each point.',
                         'For efficiency, CPUpro merges sequentially identical samples, reducing the workload of processing samples.',
-                        '- Captured samples: `{{scopeLine().sourceInfo.samples}}`',
-                        '- Deduplicated samples: `{{scopeBreakdown().population.samples.size()}}`'
+                        '- Captured samples: `{{#.scope.line.sourceInfo.samples}}`',
+                        '- Deduplicated samples: `{{#.scope.breakdown.population.samples.size()}}`'
                     ),
                     content: viewportValue('=populationViewport.populationEventCount()')
                 },
                 {
                     title: 'Sampling interval',
                     hint: markdownMetric('samplingInterval'),
-                    value: '=scopeLine().sourceInfo.samplesInterval',
-                    unit: '=scopeLine().kind = "memory" ? "b" : "μs"'
+                    value: '=#.scope.line.sourceInfo.samplesInterval',
+                    unit: '=#.scope.line.kind = "memory" ? "b" : "μs"'
                 }
             ]
         },
@@ -61,10 +61,10 @@ export const pageIndicators = {
             className: 'selected',
             content: {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeLine().range',
+                metrics: '=#.scope.line.range',
                 content: {
                     view: 'context',
-                    when: 'scopeLine().range.ranges != null',
+                    when: '#.scope.line.range.ranges != null',
                     content: [
                         {
                             view: 'block',
@@ -72,17 +72,17 @@ export const pageIndicators = {
                         },
                         {
                             view: 'update-on-line-metrics-changes',
-                            metrics: '=scopeBreakdown().populationFiltered',
+                            metrics: '=#.scope.breakdown.populationFiltered',
                             content: {
                                 view: 'page-indicator',
                                 title: 'Samples',
-                                value: '=scopeBreakdown().populationFiltered.rangeSamples'
+                                value: '=#.scope.breakdown.populationFiltered.rangeSamples'
                             }
                         },
                         {
                             view: 'page-indicator',
                             title: '="interval".metricName()',
-                            value: '=(scopeLine().range.coverage.sum(=> end - start) or 0).formatValue()',
+                            value: '=(#.scope.line.range.coverage.sum(=> end - start) or 0).formatValue()',
                             unit: true
                         }
                     ]
@@ -110,7 +110,7 @@ function markdownMetric(metric, note = '') {
 function viewportValue(value, unit = false) {
     return {
         view: 'update-on-line-metrics-changes',
-        data: 'scopeBreakdown()',
+        data: '#.scope.breakdown',
         metrics: '=populationViewport',
         debounce: true,
         content: { view: 'text-with-unit', value, unit }

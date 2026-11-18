@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { afterEach, test, vi } from 'vitest';
 import { resolveScopeProfileLine, resolveScopeViewport } from '../jora/profile.js';
+import { scopeContext } from '../../test/fixtures/lines.js';
 import { lineViewportBounds, lineZoom, setLineZoom, subscribeLineZoom } from '../jora/viewport.js';
 import { createLineFixture, denseValues, joinSession } from '../../test/fixtures/profile.js';
 import { TrackTimeline as CanvasTrackTimeline } from './track-timeline/index.js';
@@ -427,8 +428,8 @@ test.skipIf(!process.env.CPUPRO_TRACK_TIMELINE_FIXTURE)('layout matches the real
 });
 
 // Events at 125–175 with 5 units without samples on each side, and another profile over 100–200
-async function renderTimeline(config = {}, scopeViewport, initialSelection) {
-    const { line: scopeLine } = await createLineFixture({
+async function renderTimeline(config = {}, viewport, initialSelection) {
+    const { line: scopeLine, breakdown } = await createLineFixture({
         origin: 125,
         values: denseValues(50),
         before: 5,
@@ -439,11 +440,7 @@ async function renderTimeline(config = {}, scopeViewport, initialSelection) {
 
     joinSession([scopeLine.profile, other.profile]);
 
-    const context = {
-        scopeLine,
-        scopeViewport,
-        data: { profiles: [scopeLine.profile, other.profile] }
-    };
+    const context = scopeContext(breakdown, viewport);
     const calls = [];
     let render;
     let timeline;

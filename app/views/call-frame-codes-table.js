@@ -89,11 +89,11 @@ discovery.view.define('call-frame-codes-table', {
                                         {
                                             view: 'line-ruler',
                                             labels: 'top',
-                                            range: '=scopeProfile().timeline.axisTotal'
+                                            range: '=#.scope.profile.timeline.axisTotal'
                                         },
                                         {
                                             view: 'list',
-                                            data: '$color: code.tier.color(true); $total: scopeProfile().timeline.axisTotal; (code.segments or code).({ ..., $color })',
+                                            data: '$color: code.tier.color(true); $total: #.scope.profile.timeline.axisTotal; (code.segments or code).({ ..., $color })',
                                             itemConfig: {
                                                 view: 'block',
                                                 className: 'segment',

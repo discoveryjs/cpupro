@@ -4,6 +4,8 @@ import { resolveScopeProfileLine, resolveScopeViewport } from '../jora/profile.j
 import { lineExtent, lineZoom, subscribeLineZoom } from '../jora/viewport.js';
 import { validateRange } from '../prepare/computations/coordinates.js';
 import { createLineFixture } from '../../test/fixtures/profile.js';
+import { scopeContext } from '../../test/fixtures/lines.js';
+import { createRootScope, deriveScope } from '../jora/scope.js';
 import usage from './line-histogram.usage.js';
 import { setRangeCoverage } from './misc/range-coverage.js';
 import { evaluateModule } from '../../test/helpers/evaluate-module.js';
@@ -26,7 +28,12 @@ async function createLine(start: number, end: number) {
     return line;
 }
 
-function renderHistogram(props: object, context: object = {}) {
+// A context whose scope has no elements selected
+const emptyContext = {
+    scope: createRootScope([], null, null, null)
+};
+
+function renderHistogram(props: object, context: object = emptyContext) {
     let render: Render = () => assert.fail('View was not registered');
 
     evaluateModule(new URL('./line-histogram.js', import.meta.url), {
@@ -72,7 +79,7 @@ function renderHistogram(props: object, context: object = {}) {
 
 test('renders the bins over the viewport with display props unchanged', () => {
     const viewport = { start: 100, end: 200 };
-    const context = { scopeViewport: viewport };
+    const context = { scope: deriveScope(emptyContext.scope, { viewport }) };
     const props = {
         extent: { start: 120, end: 180 },
         presence: new Uint8Array([1, 1, 1]),
@@ -123,39 +130,26 @@ test('takes bins from the bins prop over the data', () => {
 test.each([
     [
         'an explicit line',
-        (line: Line, other: Line) => [{ line }, { scopeLine: other }]
+        (line: Line, other: Line) => [{ line }, scopeContext(other.breakdowns[0])]
     ],
     [
         'a line type of the scope profile',
-        (line: Line, other: Line) => [
-            { line: 'timeline' },
-            {
-                scopeLine: other,
-                primaryProfile: other.profile,
-                scopeProfile: line.profile
-            }
-        ]
+        (line: Line) => [{ line: 'timeline' }, { scope: createRootScope([], line.profile, null, null) }]
     ],
     [
         'the scope line',
-        (line: Line, other: Line) => [{}, { scopeLine: line, primaryProfile: other.profile }]
+        (line: Line) => [{}, scopeContext(line.breakdowns[0])]
     ],
     [
-        'the primary line of the scope profile',
-        (line: Line, other: Line) => [{}, { primaryProfile: other.profile, scopeProfile: line.profile }]
-    ],
-    [
-        'the primary line of the primary profile',
-        (line: Line) => [{}, { primaryProfile: line.profile }]
+        'the line of the requested type of the scope profile',
+        (line: Line) => [{}, { scope: createRootScope([], line.profile, 'timeline', null) }]
     ]
 ])('shows the coverage of the extent of %s', async (_, scope) => {
     const line = await createLine(120, 180);
     const other = await createLine(100, 200);
     const [props, context] = scope(line, other);
     const histogramContext = {
-        ...context,
-        primaryLineType: 'timeline',
-        scopeViewport: { start: 100, end: 200 }
+        scope: deriveScope(context.scope, { viewport: { start: 100, end: 200 } })
     };
     const { element } = renderHistogram(props, histogramContext);
 
@@ -167,38 +161,38 @@ test.each([
         'an explicit viewport over the context',
         (line: Line) => [
             { viewport: { start: 120, end: 180 } },
-            { scopeLine: line, scopeViewport: { start: 100, end: 200 } }
+            scopeContext(line.breakdowns[0], { start: 100, end: 200 })
         ],
         { start: 120, end: 180 },
         [0, 0]
     ],
     [
         'the context',
-        (line: Line) => [{}, { scopeLine: line, scopeViewport: { start: 100, end: 200 } }],
+        (line: Line) => [{}, scopeContext(line.breakdowns[0], { start: 100, end: 200 })],
         { start: 100, end: 200 },
         [0.2, 0.2]
     ],
     [
         'the viewport of the context line rather than of an explicit line',
-        (line: Line, other: Line) => [{ line }, { scopeLine: other }],
+        (line: Line, other: Line) => [{ line }, scopeContext(other.breakdowns[0])],
         { start: 100, end: 200 },
         [0.2, 0.2]
     ],
     [
         'the viewport of the line',
-        (line: Line) => [{}, { scopeLine: line }],
+        (line: Line) => [{}, scopeContext(line.breakdowns[0])],
         { start: 120, end: 180 },
         [0, 0]
     ],
     [
         'the extent instead of an invalid viewport',
-        () => [{ extent: { start: 110, end: 190 }, viewport: { start: 2, end: 1 } }, {}],
+        () => [{ extent: { start: 110, end: 190 }, viewport: { start: 2, end: 1 } }, emptyContext],
         { start: 110, end: 190 },
         [0, 0]
     ],
     [
         'the extent without a viewport and a line',
-        () => [{ extent: { start: 110, end: 190 } }, {}],
+        () => [{ extent: { start: 110, end: 190 } }, emptyContext],
         { start: 110, end: 190 },
         [0, 0]
     ]
@@ -241,7 +235,7 @@ test('with zoom, displays the line zoom within the viewport of bins and follows 
 
     line.zoom.selection.setRange(130, 150);
 
-    const { element, child } = renderHistogram({ zoom: true }, { scopeLine: line, scopeViewport: viewport });
+    const { element, child } = renderHistogram({ zoom: true }, scopeContext(line.breakdowns[0], viewport));
     const displayed: unknown[] = [];
 
     assert.equal(child.range, viewport);

@@ -14,8 +14,8 @@ export function withScopeValue(name, metrics, value, content, valueContext) {
 
 // Context of a value binned over the line viewport
 export const scopeBinsContext = `
-    $scope: scopeLine().lineViewport();
-    { ...#, scopeViewport: $scope, binCount: 2000.binCount($scope) }
+    $scope: #.scope.line.lineViewport();
+    { ...#, scope({ viewport: $scope }), binCount: 2000.binCount($scope) }
 `;
 
 // Content following a scope value
@@ -32,8 +32,8 @@ export function scopeValueContent(name, content) {
 // population follows the scope breakdown, so changes of any of them are followed
 export function withViewportAttributeTotals(attributeName, content) {
     return withScopeValue('viewportTotals', `=[
-        scopeBreakdown().populationViewport,
-        ...scopeProfile().memline.breakdowns.populationViewport
+        #.scope.breakdown.populationViewport,
+        ...#.scope.profile.memline.breakdowns.populationViewport
     ].[$]`, `
         $tracks: "${attributeName}".viewportAllocationAttribute();
         {

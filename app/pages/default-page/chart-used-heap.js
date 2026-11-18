@@ -3,9 +3,9 @@ import { withScopeValue, scopeValueContent } from './scope-values.js';
 
 // Points of the whole profile are drawn and the zoom is displayed within them; the stats and the scale of sizes
 // are of the line viewport, with the counters interpolated at its edges
-export const chartUsedHeap = withScopeValue('usedHeapScope', '=scopeLine().viewport', `
-    $scope: scopeLine().lineViewport();
-    $counters: scopeProfile().thread.counters;
+export const chartUsedHeap = withScopeValue('usedHeapScope', '=#.scope.line.viewport', `
+    $scope: #.scope.line.lineViewport();
+    $counters: #.scope.profile.thread.counters;
     $used: $counters[=> name = "used-heap-size"].values.selectCountersWithOuters($scope.start, $scope.end);
     $total: $counters[=> name = "total-heap-size"].values.selectCountersWithOuters($scope.start, $scope.end);
     $used ? {
@@ -17,7 +17,7 @@ export const chartUsedHeap = withScopeValue('usedHeapScope', '=scopeLine().viewp
 `, {
     view: 'expand',
     ...sessionExpandState('default-chart-used-heap', false, '$'),
-    data: `scopeProfile() | {
+    data: `#.scope.profile | {
         extent: timeline.timestampExtent(),
         points: thread.counters[=>name="used-heap-size"].values
             .({ x: tm, y: value, event }),
@@ -77,8 +77,8 @@ function chartUsedHeapBody() {
             extent: '=extent',
             minY: '=#.usedHeapScope.value.min',
             maxY: '=#.usedHeapScope.value.maxY',
-            minX: '=scopeViewport().start',
-            maxX: '=scopeViewport().end',
+            minX: '=#.scope.viewport.start',
+            maxX: '=#.scope.viewport.end',
             zoom: true,
             points: '=points',
             pointsTotal: '=pointsTotal',

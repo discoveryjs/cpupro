@@ -13,7 +13,7 @@ function number(data, header) {
 
 const signalDetails = {
     view: 'context',
-    context: '{ ...#, scopeProfile: $, scope({ profile: $ }) }',
+    context: '{ ...#, scope({ profile: $ }) }',
     content: {
         view: 'tabs', name: 'signalTab',
         tabs: `=[

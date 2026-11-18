@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import jora from 'jora';
 import { createProfileFixture } from '../../test/fixtures/profile.js';
-import { allocationAttributes, findBreakdown } from '../../test/fixtures/lines.js';
+import { allocationAttributes, findBreakdown, scopeContext } from '../../test/fixtures/lines.js';
 import { SetAttributeFilter, type FilterOption } from '../prepare/computations/attribute-filter.js';
 import type { ProfileLineBreakdown } from '../prepare/lines/types.js';
 import { methods, assertions } from '../jora/index.mjs';
@@ -167,7 +167,7 @@ test('the excluded part of the summary shows only when something is excluded', (
 
 test('numbers are formatted by the line of the scope', async () => {
     const { profile } = await createBreakdown();
-    const context = { scopeLine: profile.memline };
+    const context = scopeContext(profile.memline!.breakdowns[0]);
     const formatted = profile.memline!.formatValue(12345678);
 
     assert.equal(evaluate(total.text, { total: 12345678 }, context), formatted);

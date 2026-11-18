@@ -6,6 +6,7 @@ import { makeSamplesMask } from './call-tree.js';
 import { sampleRange } from './samples.js';
 import { getProfileOrScopeProfile, resolveScopeProfileLine, resolveScopeProfileLineBreakdown, resolveScopeViewport } from './profile.js';
 import { binningRange, lineViewport, rangeBins, timestampExtent } from './viewport.js';
+import { deriveScope } from './scope.js';
 import { isRange, type Range } from '../prepare/computations/coordinates.js';
 import { PopulationFiltered, type EventReader, type Population } from '../prepare/computations/population.js';
 import { lowerBound } from '../prepare/computations/misc.js';
@@ -1045,7 +1046,10 @@ export const methods = {
             return [];
         }
 
-        const context = { ...this.context, scopeViewport: lineViewport(scopeLine) };
+        const context = {
+            ...this.context,
+            scope: deriveScope(this.context.scope, { viewport: lineViewport(scopeLine) })
+        };
 
         return methods.binLineToAxisLine.call({ ...this, context }, line, attribute, undefined, 1, 'populationViewport');
     },

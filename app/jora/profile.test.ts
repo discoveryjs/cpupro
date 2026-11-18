@@ -2,71 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import jora from 'jora';
 import { methods, resolveScopeViewport } from './profile.js';
+import { methods as scopeMethods } from './scope.js';
 import { methods as viewportMethods } from './viewport.js';
-import { createLineFixture, joinSession } from '../../test/fixtures/profile.js';
+import { createLineFixture } from '../../test/fixtures/profile.js';
+import { scopeContext } from '../../test/fixtures/lines.js';
 import { evaluateModule } from '../../test/helpers/evaluate-module.js';
 
-const query = jora.setup({ methods: { ...methods, ...viewportMethods } });
+const query = jora.setup({ methods: { ...methods, ...scopeMethods, ...viewportMethods } });
 
-async function createContext(): Promise<Parameters<typeof resolveScopeViewport>[1]> {
-    const { profile: primaryProfile } = await createLineFixture({ origin: 120, values: new Uint32Array([60]) });
-    const { line: memline } = await createLineFixture({ type: 'memline', values: new Uint32Array([500]) });
-    assert.equal(memline.type, 'memline');
-    primaryProfile.memline = memline;
-    primaryProfile.lines.push(memline);
-    memline.profile = primaryProfile;
-    const other = await createLineFixture({ origin: 100, values: new Uint32Array([100]) });
-
-    joinSession([primaryProfile, other.profile]);
-
-    return {
-        primaryProfile,
-        primaryLineType: 'timeline',
-        primaryBreakdownKind: null,
-        scopeProfile: null,
-        scopeLine: null,
-        scopeBreakdown: null,
-        data: { profiles: [primaryProfile, other.profile] }
-    };
-}
-
-test('derives the default viewport from the resolved line, not the query data', async () => {
-    const context = await createContext();
-
-    for (const data of [{}, { viewport: { start: 0, end: 10 } }, { line: {} }]) {
-        assert.deepEqual(query('scopeViewport()')(data, context), { start: 100, end: 200 });
-    }
-
-    context.primaryLineType = 'memline';
-    assert.deepEqual(resolveScopeViewport(null, context), { start: 0, end: 500 });
-    context.scopeLine = context.primaryProfile!.timeline;
-    assert.deepEqual(resolveScopeViewport(null, context), { start: 100, end: 200 });
-    const { profile: otherProfile } = await createLineFixture({ type: 'memline', values: new Uint32Array([200]) });
-    const otherScope = {
-        ...context,
-        scopeLine: null,
-        scopeProfile: otherProfile
-    };
-    assert.deepEqual(resolveScopeViewport(null, otherScope), { start: 0, end: 200 });
-});
-
-test('scope override is inherited and explicit viewport wins without modifying the parent', async () => {
-    const scopeViewport = { start: 120, end: 150 };
-    const explicit = { start: 130, end: 140 };
-    const context = await createContext();
-    const nested = { ...context, scopeViewport };
-
-    assert.equal(query('scopeViewport()')({}, nested), scopeViewport);
-    assert.equal(resolveScopeViewport(explicit, nested), explicit);
-    assert.deepEqual(query('scopeViewport()')({}, context), { start: 100, end: 200 });
-    assert.deepEqual(resolveScopeViewport(null, { ...nested, scopeViewport: null }), { start: 100, end: 200 });
-    assert.equal(resolveScopeViewport(null, {} as typeof context), null);
-});
-
-test('checks viewport values at runtime, including empty, malformed and non-finite ranges', async () => {
-    const context = await createContext();
-    const scopeViewport = { start: 125, end: 150 };
-    const nested = { ...context, scopeViewport };
+test('a view takes a range given to it, the scope viewport without one and no range for a malformed one', async () => {
+    const { breakdown } = await createLineFixture({ origin: 120, values: new Uint32Array([60]) });
+    const requested = { start: 125, end: 150 };
+    const context = scopeContext(breakdown, requested) as Parameters<typeof resolveScopeViewport>[1];
     const malformed = [
         {},
         [],
@@ -78,18 +25,17 @@ test('checks viewport values at runtime, including empty, malformed and non-fini
         { start: NaN, end: 2 },
         { start: 0, end: Infinity }
     ];
+    const explicit = { start: 130, end: 140 };
+    const empty = { start: 0, end: 0 };
 
     for (const viewport of malformed) {
-        const inherited = { ...context, scopeViewport: viewport } as typeof context;
-
-        assert.equal(resolveScopeViewport(viewport, nested), null);
-        assert.deepEqual(resolveScopeViewport(null, inherited), { start: 100, end: 200 });
+        assert.equal(resolveScopeViewport(viewport, context), null);
     }
 
-    const empty = { start: 0, end: 0 };
+    assert.equal(resolveScopeViewport(explicit, context), explicit);
     assert.equal(resolveScopeViewport(empty, context), empty);
-    assert.equal(resolveScopeViewport(null, nested), scopeViewport);
-    assert.equal(resolveScopeViewport(undefined, nested), scopeViewport);
+    assert.equal(resolveScopeViewport(null, context), requested);
+    assert.equal(resolveScopeViewport(undefined, context), requested);
 });
 
 test('the samples page keeps its local ruler and bins in one explicit context', async () => {
@@ -101,12 +47,13 @@ test('the samples page keeps its local ruler and bins in one explicit context', 
         discovery: { page: { define: register }, view: { define: register } },
         require: () => ({})
     });
-    const { line } = await createLineFixture({ origin: 120, values: new Uint32Array([60]) });
-    const parent = { scopeViewport: { start: 100, end: 200 }, scopeLine: line };
+    const { breakdown } = await createLineFixture({ origin: 120, values: new Uint32Array([60]) });
+    const parent = scopeContext(breakdown, { start: 100, end: 200 });
+    const parentViewport = parent.scope.viewport;
     const nested = query(definition!.context)({}, parent);
 
-    assert.deepEqual(query('scopeViewport()')({}, nested), { start: 120, end: 180 });
-    assert.equal(query('scopeViewport()')({}, parent), parent.scopeViewport);
+    assert.deepEqual(query('#.scope.viewport')({}, nested), { start: 120, end: 180 });
+    assert.equal(query('#.scope.viewport')({}, parent), parentViewport);
 });
 
 test.each([
@@ -117,9 +64,9 @@ test.each([
     ['memline', '2420275.formatValue(33.6)', '2420.28Kb'],
     ['memline', '2420275.formatValue(5000)', '2420.3Kb']
 ] as const)('on a %s %s is %s', async (type, formatQuery, expected) => {
-    const { line } = await createLineFixture({ type, values: new Uint32Array([500]) });
+    const { breakdown } = await createLineFixture({ type, values: new Uint32Array([500]) });
 
-    assert.equal(query(formatQuery)(null, { scopeLine: line }), expected);
+    assert.equal(query(formatQuery)(null, scopeContext(breakdown)), expected);
 });
 
 test.each([

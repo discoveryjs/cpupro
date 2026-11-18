@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { createLineFixture, createProfileFixture, joinSession } from '../../../test/fixtures/profile.js';
+import { scopeContext } from '../../../test/fixtures/lines.js';
 import { RangeSelection, RangeView } from '../computations/range.js';
 import { CoordinateFrame } from '../computations/coordinates.js';
 import { Population, PopulationFiltered } from '../computations/population.js';
@@ -258,9 +259,14 @@ test('histograms follow the window of the zoom with the viewport filters', async
     const { profile } = await createProfileFixture({ allocationGc: [0, 1, 0, 1] });
     const line = profile.memline!;
     const [{ populationViewport, populationWindow }] = line.breakdowns;
-    const context = { scopeProfile: profile, scopeLine: line, scopeBreakdown: line.breakdowns[0] };
     const total = line.axisTotal;
-    const windowBins = () => methods.binLineToAxisLine.call({ context: { ...context, scopeViewport: lineWindow(line) } }, line, null, line, 8)[0].bins;
+    const windowBins = () => methods.binLineToAxisLine.call(
+        { context: scopeContext(line.breakdowns[0], lineWindow(line)) },
+        line,
+        null,
+        line,
+        8
+    )[0].bins;
     let windowUpdates = 0;
 
     populationWindow.subscribe(() => windowUpdates++);

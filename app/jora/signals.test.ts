@@ -20,6 +20,7 @@ import {
     sortPlacedEvents
 } from './signals.js';
 import { sum } from '../../test/helpers/values.js';
+import { createRootScope } from './scope.js';
 
 type Interval = [start: number, end: number];
 
@@ -304,7 +305,7 @@ describe('measurements', () => {
 
     test('there is no distribution or coverage without a profile or of another line type', async () => {
         const { profile } = await createProfileFixture();
-        const noProfile = { primaryProfile: null, scopeProfile: null };
+        const noProfile = { scope: createRootScope([], null, null, null) };
 
         assert.equal(query('sampleDistribution()')(null, noProfile), null);
         assert.equal(query('samplesByCompilation()')(null, noProfile), null);
@@ -584,7 +585,7 @@ describe('measurements', () => {
 
     test('allocationStageMismatches() is null without a profile', () => {
         assert.equal(
-            query('allocationStageMismatches()')(null, { primaryProfile: null, scopeProfile: null }),
+            query('allocationStageMismatches()')(null, { scope: createRootScope([], null, null, null) }),
             null
         );
     });

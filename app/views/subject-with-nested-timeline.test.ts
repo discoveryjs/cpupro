@@ -3,7 +3,8 @@ import { test } from 'vitest';
 import jora from 'jora';
 import { methods } from '../jora/index.mjs';
 import { resolveScopeProfileLine } from '../jora/profile.js';
-import { createProfile } from '../prepare/profile.mjs';
+import { createRootScope, deriveScope } from '../jora/scope.js';
+import { createProfile, type Profile } from '../prepare/profile.mjs';
 import { createProfileFixture, joinSession } from '../../test/fixtures/profile.js';
 import { evaluateModule } from '../../test/helpers/evaluate-module.js';
 import { findContent, findView, lineMetricsValueContext } from '../../test/helpers/view-config.js';
@@ -36,13 +37,28 @@ const nestedWork = findView(subjectBins, { className: 'nested-work' });
 const nestedWorkHistogram = findView(nestedWork, { view: 'line-histogram' });
 
 // The context of a page showing the timeline of its primary profile among the profiles of a loaded recording
-function pageContext(profile: unknown, profiles = [profile]) {
-    joinSession(profiles as object[]);
+function pageContext(profile: Profile, profiles: object[] = [profile]) {
+    joinSession(profiles);
 
     return {
-        primaryProfile: profile,
-        primaryLineType: 'timeline',
-        data: { profiles }
+        scope: rootScope(profile)
+    };
+}
+
+// The scope of the timeline of a profile and its first breakdown
+function rootScope(profile: Profile) {
+    return createRootScope([], profile, 'timeline', profile.timeline!.breakdowns[0].kind);
+}
+
+// The context of a window of bins over a range
+function binWindowContext(
+    viewport: { start: number; end: number },
+    binCount: number,
+    scope = createRootScope([], null, null, null)
+) {
+    return {
+        scope: deriveScope(scope, { viewport }),
+        binCount
     };
 }
 
@@ -123,11 +139,8 @@ test.each([
     const { value } = lineMetricsValueContext(subjectBins, data, context, categoryQuery).subjectBins;
 
     assert.equal(propQuery(definition.metrics)(input, parent), line.breakdowns[0].populationWindow);
-    assert.deepEqual(context.lineWindow.value, {
-        ...parent,
-        scopeViewport: window,
-        binCount
-    });
+    assert.deepEqual(context.lineWindow.value.scope.viewport, window);
+    assert.equal(context.lineWindow.value.binCount, binCount);
     assert.deepEqual([data.totalValue, value.binSize, value.bins.length], [30, 1, binCount]);
 });
 
@@ -169,7 +182,7 @@ test('category subject bins match the default page category bins over a viewport
     const { value } = lineMetricsValueContext(subjectBins, data, context, categoryQuery).subjectBins;
     const nestedPresence = value.totalValueBins.map(bin => bin > 0 ? 1 : 0);
 
-    assert.deepEqual(context.lineWindow.value.scopeViewport, { start: -100, end: 900 });
+    assert.deepEqual(context.lineWindow.value.scope.viewport, { start: -100, end: 900 });
     assert.equal(context.lineWindow.value.binCount, pageWindowContext.lineWindow.value.binCount);
     assert.equal(value.binSize, pageRow.binSize);
     assert.deepEqual(Array.from(value.bins), Array.from(pageRow.bins));
@@ -265,12 +278,7 @@ test('code ticks of a call frame are placed in recording coordinates, rounded to
         { callFrame: { name: 'other' }, codes: [] },
         { callFrame, codes }
     ];
-    const context = {
-        primaryProfile: profile,
-        primaryLineType: 'timeline',
-        scopeViewport: { start: -10, end: 90 },
-        binCount: 100
-    };
+    const context = binWindowContext({ start: -10, end: 90 }, 100, rootScope(profile));
     const intervals = callFrameQuery(ticks.data)({
         subject: callFrame,
         scopeLine: { axisStart: 1000 },
@@ -318,7 +326,7 @@ test.each([
             timeline: { axisTotal: 100 },
             codesByCallFrame: [{ callFrame, codes }]
         }
-    }, { scopeViewport: { start: -10, end: 90 }, binCount: 20 });
+    }, binWindowContext({ start: -10, end: 90 }, 20));
 
     assert.deepEqual([interval.start, interval.end], [tm, tm + expected]);
 });
@@ -340,7 +348,7 @@ test('code ticks of a module are the codes of its script compilation', () => {
         subject: { script },
         scopeLine: { axisStart: 100 },
         profile: { timeline: { axisTotal: 100 }, codesByScript }
-    }, { scopeViewport: { start: 0, end: 100 }, binCount: 100 });
+    }, binWindowContext({ start: 0, end: 100 }, 100));
 
     assert.deepEqual(intervals.map(interval => [interval.start, interval.end]), [[105, 107]]);
 });
@@ -372,7 +380,7 @@ test('code ticks are colored by their tier and select their range of the line on
         element,
         {},
         { start: 20, end: 30, tierColor: '1,2,3' },
-        { primaryProfile: profile, primaryLineType: 'timeline' }
+        { scope: rootScope(profile) }
     );
     listeners.get('click')();
 

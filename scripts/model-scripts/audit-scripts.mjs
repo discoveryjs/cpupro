@@ -187,10 +187,18 @@ export default async function(model) {
         }
 
         threads.add(thread);
-        const context = { ...model.getContext(), scopeProfile: profile, originals: false, utfOnly: false, filter: null };
+        // The context of the scripts page for the profile: the model's scope follows its primary profile
+        model.setContext({
+            primaryProfile: profile,
+            originals: false,
+            utfOnly: false,
+            filter: null
+        });
+
+        const context = model.getContext();
         const pending = new Set((thread.scripts || []).filter(entry => entry.script?.functionRanges === null).map(entry => entry.script));
         const entries = await model.query(`
-            $entries: (scopeProfile().thread.scripts or []).[script];
+            $entries: (#.scope.profile.thread.scripts or []).[script];
             $originals: #.originals
                 ? $entries.script.originals.({ script: $, compilation: null })
                 : [];
@@ -200,7 +208,7 @@ export default async function(model) {
                 .parseScriptSources()
         `, model.data, context);
         const summaries = model.query(`
-            $thread: scopeProfile().thread;
+            $thread: #.scope.profile.thread;
             $hasEvents: $thread.compilations.size() > 0;
             $.(script.scriptSourceSummary(compilation, $hasEvents))
                 .[no #.utfOnly or bytesPerChar > 1]

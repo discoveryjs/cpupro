@@ -52,8 +52,8 @@ test.each([
 });
 
 test('metric hints name and define the metric of the line, the total notes the viewport and filters', async () => {
-    const { line } = await createLine('memline');
-    const context = { scopeLine: line };
+    const { breakdown } = await createLine('memline');
+    const context = scopeContext(breakdown);
     const total = findView(pageIndicators, { title: '="axis".metricName()' });
     const totalHint = propertyQuery(query, total.hint.source)(null, context);
     const samplingHint = propertyQuery(query, samplingInterval.hint.source)(null, context);
@@ -70,8 +70,8 @@ test.each([
     ['timeline', 'μs'],
     ['memline', 'b']
 ])('the sampling interval of a %s is in its units', async (name, unit) => {
-    const { line } = await createLine(name);
-    const context = { scopeLine: line };
+    const { line, breakdown } = await createLine(name);
+    const context = scopeContext(breakdown);
 
     assert.equal(propertyQuery(query, samplingInterval.value)(null, context), line.sourceInfo.samplesInterval);
     assert.equal(propertyQuery(query, samplingInterval.unit)(null, context), unit);
@@ -122,18 +122,18 @@ test.each([
     ['an empty selection', [], true],
     ['a selection', [{ start: 1, end: 2 }], true]
 ])('selection indicators are shown with %s of the line', async (_, ranges, shown) => {
-    const { line } = await createLine('timeline');
+    const { line, breakdown } = await createLine('timeline');
 
     line.range.setRanges(ranges);
 
-    assert.equal(query(selection.when)(null, { scopeLine: line }), shown);
+    assert.equal(query(selection.when)(null, scopeContext(breakdown)), shown);
 });
 
 test('selection indicators follow the line range, selected samples follow the filtered population', async () => {
     const { line, breakdown } = await createLine('timeline');
     const context = scopeContext(breakdown);
     const rangeUpdates = findView(selectionGroup, { view: 'update-on-line-metrics-changes' });
-    const samplesUpdates = findView(selectionGroup, { metrics: '=scopeBreakdown().populationFiltered' });
+    const samplesUpdates = findView(selectionGroup, { metrics: '=#.scope.breakdown.populationFiltered' });
 
     line.range.setRanges([{ start: 0, end: 15 }]);
 
@@ -152,19 +152,19 @@ test.each([
     ['memline', 'overlapping ranges', overlapping, 30],
     ['memline', 'a range beyond the end', [{ start: 150, end: 200 }], 10]
 ])('the selected interval of a %s is the union of %s within its coverage', async (name, _, ranges, length) => {
-    const { line } = await createLine(name);
+    const { line, breakdown } = await createLine(name);
 
     line.range.setRanges(ranges);
 
-    assert.equal(propertyQuery(valueQuery, selectedInterval.value)(null, { scopeLine: line }), length);
+    assert.equal(propertyQuery(valueQuery, selectedInterval.value)(null, scopeContext(breakdown)), length);
 });
 
 test.each([
     ['timeline', 30, '0.0 ms', 'Duration'],
     ['memline', 160, '0.2Kb', 'Memory allocated']
 ])('the selected interval of a %s is formatted and named by the line', async (name, end, value, title) => {
-    const { line } = await createLine(name);
-    const context = { scopeLine: line };
+    const { line, breakdown } = await createLine(name);
+    const context = scopeContext(breakdown);
 
     line.range.setRanges([{ start: 0, end }]);
 
@@ -173,10 +173,10 @@ test.each([
 });
 
 test('the selected interval does not depend on filters', async () => {
-    const { line } = await createLine('timeline');
+    const { line, breakdown } = await createLine('timeline');
 
     line.range.setRanges([{ start: 0, end: 20 }]);
     acceptNothing(line);
 
-    assert.equal(propertyQuery(valueQuery, selectedInterval.value)(null, { scopeLine: line }), 20);
+    assert.equal(propertyQuery(valueQuery, selectedInterval.value)(null, scopeContext(breakdown)), 20);
 });

@@ -2,7 +2,7 @@ export default function({ textView }) {
     textView.define('call-frame-source', {
         view: 'source',
         data: `{
-            $profile: scopeProfile();
+            $profile: #.scope.profile;
             $script;
             $source: $script.source;
             $sourceSliceStart: $source.lastIndexOf('\\n', start) + 1;

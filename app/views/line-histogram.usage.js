@@ -32,7 +32,7 @@ export default {
         {
             title: 'Viewport from context',
             highlightProps: ['context'],
-            demo: { ...histogram, context: '{ ...#, scopeViewport: { start: 100, end: 200 } }' }
+            demo: { ...histogram, context: '{ ...#, scope({ viewport: { start: 100, end: 200 } }) }' }
         },
         {
             title: 'Bins for a narrower viewport',

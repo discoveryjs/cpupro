@@ -13,13 +13,13 @@ const pageContent = [
 
     {
         view: 'subject-with-nested-timeline',
-        data: '{ subject: @, tree: scopeBreakdown().packages.all.nodes }'
+        data: '{ subject: @, tree: #.scope.breakdown.packages.all.nodes }'
     },
 
     {
         view: 'update-on-line-metrics-changes',
-        metrics: '=scopeBreakdown().packages.filtered.dict',
-        content: `page-indicator-metrics:scopeBreakdown().packages | {
+        metrics: '=#.scope.breakdown.packages.filtered.dict',
+        content: `page-indicator-metrics:#.scope.breakdown.packages | {
             full: all.dict.entries[=>entry = @],
             filtered: filtered.dict.entries[=>entry = @]
         }`
@@ -34,11 +34,11 @@ const pageContent = [
             { view: 'block', className: 'text-divider' },
             {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeBreakdown().packages.filtered.dict',
-                content: 'metric:scopeBreakdown().packages.filtered.dict.entries[=>entry=@].nestedValue'
+                metrics: '=#.scope.breakdown.packages.filtered.dict',
+                content: 'metric:#.scope.breakdown.packages.filtered.dict.entries[=>entry=@].nestedValue'
             }
         ],
-        content: `nested-timings-tree:scopeBreakdown() | {
+        content: `nested-timings-tree:#.scope.breakdown | {
             subject: @,
             tree: packages.tree,
             metrics: packages.filtered.dict
@@ -53,15 +53,15 @@ const pageContent = [
             'text:"Modules "',
             {
                 view: 'update-on-line-metrics-changes',
-                data: 'scopeBreakdown().modules.filtered.dict.entries.[entry.package = @]',
-                metrics: '=scopeBreakdown().modules.filtered.dict',
+                data: '#.scope.breakdown.modules.filtered.dict.entries.[entry.package = @]',
+                metrics: '=#.scope.breakdown.modules.filtered.dict',
                 content: 'sampled-count-total{ count(=> totalValue?), total: size() }'
             }
         ],
         content: {
             view: 'content-filter',
             data: `
-                scopeBreakdown() | callFrames.filtered.dict.entries
+                #.scope.breakdown | callFrames.filtered.dict.entries
                     .[entry.package = @]
                     .group(=> entry.module)
                     .zip(=> key, modules.all.dict.entries, => entry)
@@ -71,7 +71,7 @@ const pageContent = [
             content: {
                 view: 'update-on-line-metrics-changes',
                 data: '.[name ~= #.filter]',
-                metrics: '=scopeBreakdown().modules.filtered.dict',
+                metrics: '=#.scope.breakdown.modules.filtered.dict',
                 content: {
                     view: 'table',
                     data: `
@@ -109,7 +109,7 @@ const pageContent = [
     {
         view: 'flamechart-expand',
         ...sessionExpandState('package-flame-graphs', true),
-        tree: '=scopeBreakdown().packages.tree',
+        tree: '=#.scope.breakdown.packages.tree',
         value: '='
     },
 
@@ -118,8 +118,7 @@ const pageContent = [
 
 discovery.page.define('package', {
     view: 'switch',
-    context: '{ ...#, scopeProfile: #.primaryProfile }',
-    data: '#.scopeProfile.packages[=>id = +#.id]',
+    data: '#.scope.profile.packages[=>id = +#.id]',
     content: [
         { when: 'no $', content: {
             view: 'alert-warning',

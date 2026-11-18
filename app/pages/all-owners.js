@@ -4,7 +4,7 @@ import { valueCols } from './common.js';
 discovery.page.define('owners', [
     {
         view: 'context',
-        data: 'scopeBreakdown().owners.filtered.dict',
+        data: '#.scope.breakdown.owners.filtered.dict',
         modifiers: [
             allPageHeader([
                 'h1:"All owners"',

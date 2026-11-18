@@ -11,13 +11,13 @@ const pageContent = [
 
     {
         view: 'subject-with-nested-timeline',
-        data: '{ subject: @, tree: scopeBreakdown().owners.all.nodes }'
+        data: '{ subject: @, tree: #.scope.breakdown.owners.all.nodes }'
     },
 
     {
         view: 'update-on-line-metrics-changes',
-        metrics: '=scopeBreakdown().owners.filtered.dict',
-        content: `page-indicator-metrics:scopeBreakdown().owners | {
+        metrics: '=#.scope.breakdown.owners.filtered.dict',
+        content: `page-indicator-metrics:#.scope.breakdown.owners | {
             full: all.dict.entries[=>entry = @],
             filtered: filtered.dict.entries[=>entry = @]
         }`
@@ -32,11 +32,11 @@ const pageContent = [
             { view: 'block', className: 'text-divider' },
             {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeBreakdown().owners.filtered.dict',
-                content: 'metric:scopeBreakdown().owners.filtered.dict.entries[=>entry=@].nestedValue'
+                metrics: '=#.scope.breakdown.owners.filtered.dict',
+                content: 'metric:#.scope.breakdown.owners.filtered.dict.entries[=>entry=@].nestedValue'
             }
         ],
-        content: `nested-timings-tree:scopeBreakdown() | {
+        content: `nested-timings-tree:#.scope.breakdown | {
             subject: @,
             tree: owners.tree,
             metrics: owners.filtered.dict
@@ -51,15 +51,15 @@ const pageContent = [
             'text:"Modules "',
             {
                 view: 'update-on-line-metrics-changes',
-                data: 'scopeBreakdown().modules.filtered.dict.entries.[entry.owner = @]',
-                metrics: '=scopeBreakdown().modules.filtered.dict',
+                data: '#.scope.breakdown.modules.filtered.dict.entries.[entry.owner = @]',
+                metrics: '=#.scope.breakdown.modules.filtered.dict',
                 content: 'sampled-count-total{ count(=> totalValue?), total: size() }'
             }
         ],
         content: {
             view: 'content-filter',
             data: `
-                scopeBreakdown() | callFrames.filtered.dict.entries
+                #.scope.breakdown | callFrames.filtered.dict.entries
                     .[entry.module.owner = @]
                     .group(=> entry.module)
                     .zip(=> key, modules.all.dict.entries, => entry)
@@ -69,7 +69,7 @@ const pageContent = [
             content: {
                 view: 'update-on-line-metrics-changes',
                 data: '.[name ~= #.filter]',
-                metrics: '=scopeBreakdown().modules.filtered.dict',
+                metrics: '=#.scope.breakdown.modules.filtered.dict',
                 content: {
                     view: 'table',
                     data: `
@@ -99,15 +99,14 @@ const pageContent = [
     {
         view: 'flamechart-expand',
         ...sessionExpandState('owner-flame-graphs', true),
-        tree: '=scopeBreakdown().owners.tree',
+        tree: '=#.scope.breakdown.owners.tree',
         value: '='
     }
 ];
 
 discovery.page.define('owner', {
     view: 'switch',
-    context: '{ ...#, scopeProfile: #.primaryProfile }',
-    data: '#.scopeProfile.owners[=>id = +#.id]',
+    data: '#.scope.profile.owners[=>id = +#.id]',
     content: [
         { when: 'no $', content: {
             view: 'alert-warning',

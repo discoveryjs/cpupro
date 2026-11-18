@@ -4,8 +4,7 @@ import { valueCols } from './common.js';
 discovery.page.define('locations', [
     {
         view: 'context',
-        context: '{ ...#, scopeProfile: #.primaryProfile }',
-        data: 'scopeBreakdown() | locations or callFrames | filtered.dict',
+        data: '#.scope.breakdown | locations or callFrames | filtered.dict',
         modifiers: [
             allPageHeader([
                 'h1:"All locations"'

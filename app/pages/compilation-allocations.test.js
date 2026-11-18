@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
 import jora from 'jora';
 import { methods } from '../jora/index.mjs';
+import { createRootScope } from '../jora/scope.js';
 import { createProfileFixture } from '../../test/fixtures/profile.js';
 import { createCompilationRecord, prepareCompilationRecords } from '../../test/fixtures/compilation.js';
 import { dictEntries, findBreakdown } from '../../test/fixtures/lines.js';
@@ -40,7 +41,8 @@ function contextFor(profile, kind = 'location') {
     return query(page.content.context)(null, {
         primaryProfile: profile,
         primaryLineType: 'timeline',
-        primaryBreakdownKind: kind
+        primaryBreakdownKind: kind,
+        scope: createRootScope([], profile, 'timeline', kind)
     });
 }
 
@@ -249,7 +251,7 @@ test('different compiled functions resolved to one frame stay separate rows and 
         [15, first, 32, 1],
         [null, null, 48, 1]
     ]);
-    assert.equal(query('scopeLine()')(null, matrixContext), line);
+    assert.equal(query('#.scope.line')(null, matrixContext), line);
     assert.deepEqual(rows.map(row => matrixTotal(row).sum), [16, 32, 48]);
 
     context.allocationPopulation.setRanges([{ start: 1, end: 2 }]);

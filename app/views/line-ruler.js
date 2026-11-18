@@ -1,4 +1,5 @@
 const { resolveScopeProfileLine } = require('../jora/profile.js');
+const { deriveScope } = require('../jora/scope.js');
 const { lineViewportBounds, lineZoom, setLineZoom, subscribeLineZoom } = require('../jora/viewport.js');
 const { createState, rangeToSegments } = require('./ruler-range.js');
 const { binsPerColumn } = require('./bins-histogram/index.js');
@@ -64,7 +65,7 @@ discovery.view.define('line-ruler', function(el, props, data, context) {
     const readGrid = () => {
         if (window && window.value !== gridWindow) {
             gridWindow = window.value;
-            grid = createState(gridWindow.scopeViewport, gridWindow.binCount);
+            grid = createState(gridWindow.scope.viewport, gridWindow.binCount);
         }
 
         return grid?.segments ? grid : null;
@@ -104,7 +105,10 @@ discovery.view.define('line-ruler', function(el, props, data, context) {
                 return {
                     ...context,
                     // Details of a grid query its bins and range
-                    ...grid && { scopeViewport: grid.range, binCount: segments.length - 1 },
+                    ...grid && {
+                        scope: deriveScope(context.scope, { viewport: grid.range }),
+                        binCount: segments.length - 1
+                    },
                     duration: ruler.length,
                     timeStart: detail.start - range.start,
                     timeEnd: detail.end - range.start,

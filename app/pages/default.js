@@ -52,7 +52,7 @@ function toggleFullPageFlamechart(fullpageMode) {
 const categoriesTimelineWindow = withLineWindow({
     className: 'category-timelines-window',
     data: `
-        $scopeBreakdown: scopeBreakdown();
+        $scopeBreakdown: #.scope.breakdown;
         $scopeLine: $scopeBreakdown.line;
         $totalValue: $scopeLine.axisTotal;
 
@@ -83,14 +83,14 @@ const categoriesTimelineWindow = withLineWindow({
                     ...#,
                     binStart: #.segmentStart,
                     binEnd: #.segmentEnd + 1,
-                    noCoverage: scopeLine().lineExtent() |
-                        scopeViewport().start + #.timeEnd <= start or scopeViewport().start + #.timeStart >= end
+                    noCoverage: #.scope.line.lineExtent() |
+                        #.scope.viewport.start + #.timeEnd <= start or #.scope.viewport.start + #.timeStart >= end
                 }`,
                 content: [
                     {
                         view: 'block',
                         className: 'timeline-segment-info',
-                        context: '{ ...#, scopeViewport: #.detail }',
+                        context: '{ ...#, scope({ viewport: #.detail }) }',
                         data: 'samples',
                         content: [
                             { view: 'block', content: 'text:`Range: ${#.labelStart.formatValue(#.resolution)} – ${#.labelEnd.formatValue(#.resolution)}`' },
@@ -106,7 +106,7 @@ const categoriesTimelineWindow = withLineWindow({
                             {
                                 view: 'block',
                                 className: 'details-section',
-                                context: '{ ...#, scopeViewport: #.detail }',
+                                context: '{ ...#, scope({ viewport: #.detail }) }',
                                 content: [
                                     {
                                         view: 'block',
@@ -117,7 +117,7 @@ const categoriesTimelineWindow = withLineWindow({
                                         view: 'list',
                                         className: 'category-timings-list',
                                         data: `
-                                            $totals: scopeBreakdown().categories.all.nodes.binTreeSamples(1);
+                                            $totals: #.scope.breakdown.categories.all.nodes.binTreeSamples(1);
                                             samples.({
                                                 $category: category;
                                                 ...,
@@ -138,8 +138,8 @@ const categoriesTimelineWindow = withLineWindow({
                             {
                                 view: 'block',
                                 className: 'details-section',
-                                data: `$base: scopeViewport().start; {
-                                points: scopeProfile().thread.counters[=>name="used-heap-size"].values
+                                data: `$base: #.scope.viewport.start; {
+                                points: #.scope.profile.thread.counters[=>name="used-heap-size"].values
                                     .selectCountersWithOuters($base + #.timeStart, $base + #.timeEnd)
                                     .({ x: tm, y: value, event })
                             }`,
@@ -198,14 +198,14 @@ const categoriesTimelineWindow = withLineWindow({
         {
             view: 'line-metrics-value',
             name: 'viewportCategories',
-            metrics: '=scopeBreakdown().populationViewport',
+            metrics: '=#.scope.breakdown.populationViewport',
             value: `
-                $totals: scopeBreakdown() | categories.dimensionSampleTotals(populationViewport);
+                $totals: #.scope.breakdown | categories.dimensionSampleTotals(populationViewport);
                 { totals: $totals, total: $totals.sum(=> value) }
             `,
             content: withLineWindowValue('categoryBins', `{
-                binSize: (scopeViewport().end - scopeViewport().start) / #.binCount,
-                bins: scopeBreakdown().categories.all.nodes.binTreeSamples(#.binCount)
+                binSize: (#.scope.viewport.end - #.scope.viewport.start) / #.binCount,
+                bins: #.scope.breakdown.categories.all.nodes.binTreeSamples(#.binCount)
             }`, {
                 view: 'list',
                 className: 'category-timelines-list',
@@ -253,9 +253,9 @@ const categoriesTimelineWindow = withLineWindow({
 
         {
             view: 'expand',
-            when: 'scopeProfile().lines.size() > 1',
+            when: '#.scope.profile.lines.size() > 1',
             ...sessionExpandState('default-timelines-line-mapping-control', false, '$'),
-            data: 'scopeProfile().lines',
+            data: '#.scope.profile.lines',
             className: 'unavailable',
             header: [
                 {
@@ -265,7 +265,7 @@ const categoriesTimelineWindow = withLineWindow({
                 },
                 'html:` <span style=\"color: #888\">(debug)</span>`'
             ],
-            content: withLineWindowValue('mappingBins', '$.(binLineToAxisLine(null, scopeLine(), #.binCount)[0])', {
+            content: withLineWindowValue('mappingBins', '$.(binLineToAxisLine(null, #.scope.line, #.binCount)[0])', {
                 view: 'switch',
                 data: '#.mappingBins.value.({ entry, step })',
                 content: [
@@ -323,11 +323,11 @@ const categoriesTimeline = {
         {
             view: 'line-intervals',
             className: 'events-x',
-            when: 'scopeLine().type = "timeline"',
-            context: '{ ...#, scopeViewport: scopeLine().lineViewportBounds() }',
+            when: '#.scope.line.type = "timeline"',
+            context: '{ ...#, scope({ viewport: #.scope.line.lineViewportBounds() }) }',
             zoom: true,
             data: `
-                scopeProfile().thread.namedEvents(["MinorGC", "MajorGC"]).({
+                #.scope.profile.thread.namedEvents(["MinorGC", "MajorGC"]).({
                     start: tm,
                     end: tm + duration,
                     color: name = "MinorGC" ? "#f7b26b38" : "#f78c6b38"
@@ -339,16 +339,13 @@ const categoriesTimeline = {
             view: 'context',
             // the used heap and user timings are laid out on the time axis of the CPU samples line,
             // its viewport and zoom; a profile without CPU samples has no such line
-            when: 'scopeProfile().timeline',
+            when: '#.scope.profile.timeline',
             context: `
-                $timeline: scopeProfile().timeline;
+                $timeline: #.scope.profile.timeline;
                 $viewport: $timeline.lineViewportBounds();
                 {
                     ...#,
-                    scopeLine: $timeline,
-                    scopeBreakdown: null,
-                    scopeViewport: $viewport,
-                    scope({ scale: "time", viewport: $viewport })
+                    scope({ line: $timeline, viewport: $viewport })
                 }
             `,
             content: [chartUsedHeap, userTimingsTimeline]
@@ -422,8 +419,8 @@ const flamecharts = {
     },
     content: {
         view: 'flamechart',
-        tree: '=scopeBreakdown()[#.dataset].tree',
-        timings: '=scopeBreakdown()[#.dataset].filtered.nodes',
+        tree: '=#.scope.breakdown[#.dataset].tree',
+        timings: '=#.scope.breakdown[#.dataset].filtered.nodes',
         lockScrolling: true,
         postRender(el, config, data, context) {
             el.classList.toggle('lock-scrolling', !context.params.flamechartFullpage);

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { resolveScopeProfileLine, resolveScopeViewport } from '../jora/profile.js';
 import { lineZoom, subscribeLineZoom } from '../jora/viewport.js';
+import { createRootScope, deriveScope } from '../jora/scope.js';
 import { createLineFixture } from '../../test/fixtures/profile.js';
+import { scopeContext } from '../../test/fixtures/lines.js';
 import { evaluateModule } from '../../test/helpers/evaluate-module.js';
 import { createElement } from '../../test/helpers/dom.js';
 
@@ -55,7 +57,7 @@ test('places intervals overlapping the range as fractions of it', async () => {
         { start: 190, end: 250, color: 'd' },
         { start: 200, end: 210, color: 'e' }
     ];
-    const { el } = render({}, intervals, { scopeLine: line, scopeViewport: { start: 100, end: 200 } });
+    const { el } = render({}, intervals, scopeContext(line.breakdowns[0], { start: 100, end: 200 }));
 
     assert.equal(el.children.length, 3);
     assert.deepEqual(styles(el), [
@@ -63,12 +65,12 @@ test('places intervals overlapping the range as fractions of it', async () => {
         { '--start': 0.5, '--end': 0.75, '--color': 'c' },
         { '--start': 0.9, '--end': 1.5, '--color': 'd' }
     ]);
-    assert.deepEqual(render({}, null, { scopeLine: line }).el.children, []);
+    assert.deepEqual(render({}, null, scopeContext(line.breakdowns[0])).el.children, []);
 });
 
 test('zoom displays the line zoom within the range until destroyed', async () => {
     const line = await createLine();
-    const context = { scopeLine: line, scopeViewport: { start: 100, end: 200 } };
+    const context = scopeContext(line.breakdowns[0], { start: 100, end: 200 });
     const { el } = render({ zoom: true }, [{ start: 150, end: 160, color: 'a' }], context);
     const destroyEl = el.children.at(-1);
     const display = () => Object.fromEntries(el.styles);
@@ -101,7 +103,7 @@ test('renders an item config into each interval and leaves the band uncolored wi
         { start: 300, end: 310 },
         { start: 150, end: 160, color: 'x' }
     ];
-    const context = { scopeLine: line, scopeViewport: { start: 100, end: 200 } };
+    const context = scopeContext(line.breakdowns[0], { start: 100, end: 200 });
     const renders = [];
     const { el, result } = render({ itemConfig }, intervals, context, renders);
     const bands = el.children.filter(child => child.className === 'interval');
@@ -118,7 +120,7 @@ test('renders an item config into each interval and leaves the band uncolored wi
 test('bands without an item config render nothing into them', async () => {
     const line = await createLine();
     const renders = [];
-    const context = { scopeLine: line, scopeViewport: { start: 100, end: 200 } };
+    const context = scopeContext(line.breakdowns[0], { start: 100, end: 200 });
     const { result } = render({}, [{ start: 110, end: 120 }], context, renders);
 
     assert.deepEqual(renders, []);
@@ -126,7 +128,9 @@ test('bands without an item config render nothing into them', async () => {
 });
 
 test('the destroy element calls its connect and destroy hooks once', () => {
-    const { LifecycleElement } = render({}, [], { scopeViewport: { start: 100, end: 200 } });
+    const emptyScope = createRootScope([], null, null, null);
+    const context = { scope: deriveScope(emptyScope, { viewport: { start: 100, end: 200 } }) };
+    const { LifecycleElement } = render({}, [], context);
     const element = new LifecycleElement();
     const calls = [];
 

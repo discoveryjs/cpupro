@@ -12,7 +12,7 @@ import { createUint32Progression } from '../misc/utils.js';
 import type { V8CpuProfile } from '../types.js';
 import type { SetAttributeFilter } from '../computations/attribute-filter.js';
 import type { ProfileLine, ProfileLineAttribute } from './types.js';
-import { dictEntries } from '../../../test/fixtures/lines.js';
+import { dictEntries, scopeContext } from '../../../test/fixtures/lines.js';
 
 // Deterministic pseudo-random sequence
 function sequence(seed: number) {
@@ -126,7 +126,7 @@ test('signatures group allocations by equal attribute, category and filter value
 test('attribute rows give totals over the whole line, regardless of viewport and filters', async () => {
     const profile = await createSignaturesProfile();
     const line = profile.memline!;
-    const context = { scopeProfile: profile, scopeLine: profile.timeline };
+    const context = scopeContext(profile.timeline!.breakdowns[0]);
 
     line.viewport.selection.setRange(100, 2000);
     profile.timeline!.viewport.selection.setRange(500, 1500);
@@ -284,9 +284,13 @@ test('bin records are shared by aggregations over a grid, replaced for another w
     const [type, space] = memline.attributes;
     const signatures = memline.signatures!;
     const window = () => lineWindow(memline);
-    const bin = (attribute: typeof type) => methods.binLineToAxisLine.call({ context: {
-        scopeLine: memline, scopeBreakdown: breakdown, data: { profiles: [profile] }, scopeViewport: window()
-    } }, memline, attribute, memline, 64);
+    const bin = (attribute: typeof type) => methods.binLineToAxisLine.call(
+        { context: scopeContext(breakdown, window()) },
+        memline,
+        attribute,
+        memline,
+        64
+    );
     const records = () => {
         const { start, end } = window();
         const extent = lineWindow({ ...memline, window: memline.range });
@@ -379,7 +383,7 @@ test.each([
 
         for (const axisLine of axisLines) {
             for (const breakdown of axisLine === memline ? memline.breakdowns : timeline.breakdowns.slice(0, 1)) {
-                const context = { scopeLine: axisLine, scopeBreakdown: breakdown, data: { profiles: [profile] } };
+                const context = scopeContext(breakdown);
                 const viewport = (axisLine === memline ? breakdown : memline.breakdowns[0]).populationViewport;
 
                 groupedCalls += signatures.acceptance(viewport) !== null ? 1 : 0;

@@ -5,7 +5,7 @@ discovery.page.define('events', {
             view: 'select',
             name: 'pageProcess',
             data: 'defaultSession.processes.sort(name asc)',
-            value: '$[=>$=scopeProfile().thread.process]',
+            value: '$[=>$=#.scope.profile.thread.process]',
             item: 'text:`${value.name or "Process "} (pid:${value.pid})`'
         },
         {

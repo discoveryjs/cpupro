@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import prepare from './setup-prepare.mjs';
-import { resolveScopeProfileLine, resolveScopeViewport } from './jora/profile.js';
+import { createRootScope, type Scope } from './jora/scope.js';
 import { viewportRange } from './jora/viewport.js';
 import { subscribeSelectionSync } from './selection-sync.js';
 import { evaluateModule } from '../test/helpers/evaluate-module.js';
@@ -63,30 +63,31 @@ function prepareProfiles() {
 async function initCore() {
     const data = await prepareProfiles();
     const actions: Map<string, (profile: Profile) => void> = new Map();
-    const events: Map<string, () => void> = new Map();
+    const events: Map<string, (prevContext?: object, context?: object) => void> = new Map();
     const model = {
         data,
         context: {
             data,
             primaryProfile: data.defaultProfile,
             primaryLineType: 'timeline' as const,
-            primaryBreakdownKind: null,
-            scopeProfile: null,
-            scopeLine: null,
-            scopeBreakdown: null
+            primaryBreakdownKind: null
         },
         action: {
             define: (name: string, callback: (profile: Profile) => void) => actions.set(name, callback)
         },
-        on: (name: string, callback: () => void) => events.set(name, callback),
+        on: (name: string, callback: (prevContext?: object, context?: object) => void) => events.set(name, callback),
         setContext(patch: object) {
+            const prevContext = { ...this.context };
+
             Object.assign(this.context, patch);
+            events.get('context')?.(prevContext, this.context);
         }
     };
 
     evaluateModule(new URL('./init-core.mjs', import.meta.url), {
         discovery: model,
         subscribeSelectionSync,
+        createRootScope,
         allConvolutionRule: null,
         moduleConvolutionRule: null,
         topLevelConvolutionRule: null,
@@ -95,6 +96,8 @@ async function initCore() {
     events.get('data')!();
 
     const profileEntries = Reflect.get(model.context, 'profiles') as { bucket: object; disabled: boolean }[];
+    // The root scope init-core sets on each change of the primary profile, line or breakdown
+    const scope = () => Reflect.get(model.context, 'scope') as Scope;
 
     return {
         data,
@@ -102,14 +105,15 @@ async function initCore() {
         actions,
         events,
         profileEntries,
+        scope,
         selection: data.profiles[0].timeline!.range.selection
     };
 }
 
 test('a selection request follows profile switches and recomputes only overlapping profiles', async () => {
-    const { data, model, actions, selection } = await initCore();
+    const { data, actions, scope, selection } = await initCore();
     const request = [{ start: 105, end: 115 }, { start: 135, end: 155 }];
-    const viewport = resolveScopeViewport(null, model.context)!;
+    const viewport = scope().viewport!;
     const updates = data.profiles.map(() => 0);
     const selections = data.profiles.map(profile => profile.timeline!.range.selection);
 
@@ -125,18 +129,18 @@ test('a selection request follows profile switches and recomputes only overlappi
 
     for (const index of [1, 2, 0, 2, 1]) {
         actions.get('selectProfile')!(data.profiles[index]);
-        const line = resolveScopeProfileLine(null, model.context)!;
+        const line = scope().line!;
 
         assert.equal(line, data.profiles[index].timeline);
         assert.deepEqual(line.range.selection.ranges, request);
-        assert.deepEqual(resolveScopeViewport(null, model.context), viewport);
+        assert.deepEqual(scope().viewport, viewport);
         assert.deepEqual(viewportRange(viewport, line).ranges, [{ start: 5, end: 15 }, { start: 35, end: 55 }]);
     }
     assert.deepEqual(selection.ranges, request);
     assert.deepEqual(updates, [0, 0, 0]);
 
     // The third profile starts at 300 and does not overlap the new request
-    viewportRange(viewport, resolveScopeProfileLine(null, model.context)!).setRange(30, 40);
+    viewportRange(viewport, scope().line!).setRange(30, 40);
     assert.deepEqual(selection.ranges, [{ start: 130, end: 140 }]);
     assert.deepEqual(updates, [1, 1, 0]);
 });

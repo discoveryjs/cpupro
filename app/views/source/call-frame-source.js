@@ -1,7 +1,7 @@
 import { regexpSourceView, unavailableSourceView } from './common.js';
 
 const sourceQuery = `{
-    $scopeBreakdown: scopeBreakdown();
+    $scopeBreakdown: #.scope.breakdown;
     $line: $scopeBreakdown.line;
     $locations: $scopeBreakdown | locations or callFrames;
     $locationValues: #.nonFilteredTimings
@@ -19,7 +19,7 @@ const sourceQuery = `{
     $start;
     $end;
     $unit: 0.valueAndUnit().unit;
-    $callFrameCodes: scopeProfile().codesByCallFrame[=> callFrame = @];
+    $callFrameCodes: #.scope.profile.codesByCallFrame[=> callFrame = @];
     $values: $locationValues;
 
     $formatting: #.sourceFormatting = 'beautified' ? $sourceSlice.jsBeautifyRanges().(
@@ -145,7 +145,7 @@ const sourceQuery = `{
         content: [$misattributedMessage, {
             view: 'table',
             data: \`
-                $tree: scopeBreakdown() | locations or callFrames | filtered.nodes;
+                $tree: #.scope.breakdown | locations or callFrames | filtered.nodes;
                 $tree
                     .select("nodes", value.entry).node.nodeIndex
                     .($tree.select("children", $))

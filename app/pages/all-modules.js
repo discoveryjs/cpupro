@@ -5,7 +5,7 @@ discovery.page.define('modules', [
     {
         view: 'context',
         data: `
-            scopeBreakdown() | modules.filtered.dict.entries
+            #.scope.breakdown | modules.filtered.dict.entries
                 .zip(=> entry, line.profile.scripts, => module)
                 .({
                     $entry: left.entry;
@@ -34,7 +34,7 @@ discovery.page.define('modules', [
             data: '.[name ~= #.filter or nameWithPackageName ~= #.filter]',
             content: {
                 view: 'update-on-line-metrics-changes',
-                metrics: '=scopeBreakdown().modules.filtered.dict',
+                metrics: '=#.scope.breakdown.modules.filtered.dict',
                 debounce: true,
                 content: {
                     view: 'context',

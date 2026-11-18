@@ -1,6 +1,7 @@
 import type { Range } from '../../app/prepare/computations/coordinates.js';
 import type { ProfileLine, ProfileLineBreakdown } from '../../app/prepare/lines/types.js';
 import type { ProfileFixtureOptions } from './profile.js';
+import { createRootScope, deriveScope } from '../../app/jora/scope.js';
 
 // Allocation attributes of `createProfileFixture()`, whose allocation events weigh 16, 32, 48 and 64 bytes:
 // events 0 and 2 are alive, event 1 is short-lived and event 3 long-lived; events 0 and 1 are in new space,
@@ -27,12 +28,12 @@ export function findBreakdown(line: ProfileLine, kind: string) {
     return breakdown;
 }
 
-// The context a page gives views and Jora methods for the scope of a breakdown, with a viewport when it's given
-export function scopeContext(breakdown: ProfileLineBreakdown, scopeViewport: Range | null = null) {
+// The context a page gives views and Jora methods for the scope of a breakdown, with a viewport requested when it's
+// given
+export function scopeContext(breakdown: ProfileLineBreakdown, viewport: Range | null = null) {
+    const emptyScope = createRootScope([], null, null, null);
+
     return {
-        scopeViewport,
-        scopeLine: breakdown.line,
-        scopeProfile: breakdown.line.profile,
-        scopeBreakdown: breakdown
+        scope: deriveScope(emptyScope, { breakdown, viewport })
     };
 }
