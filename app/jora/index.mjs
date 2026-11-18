@@ -13,6 +13,7 @@ import { methods as viewportMethods } from './viewport.js';
 import { methods as scopeMethods } from './scope.js';
 import { methods as eventsMethods } from './events.js';
 import { methods as signalsMethods } from './signals.js';
+import { methods as sortMethods } from './sort.js';
 import { formatMicrosecondsTime } from '../prepare/misc/time-utils.js';
 import { scriptSourceSummary, scriptSourceFunctions, parseScriptSources } from './script-compilation.js';
 
@@ -94,6 +95,7 @@ export const methods = {
     ...scopeMethods,
     ...eventsMethods,
     ...signalsMethods,
+    ...sortMethods,
     scriptSourceSummary,
     scriptSourceFunctions,
     parseScriptSources,

@@ -22,7 +22,7 @@ export function allPageTable(extension) {
         view: 'table',
         className: 'all-page-table',
         limit: 100,
-        data: 'sort(selfValue desc, totalValue desc)',
+        data: 'numericSort(=>-selfValue, =>-totalValue)',
         postRender(el) {
             fixDetailsScroll(el);
         },

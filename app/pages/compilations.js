@@ -16,7 +16,7 @@ const compilationTable = {
     `,
     content: [
         allPageTable({
-            data: 'sort(size desc, events desc)',
+            data: 'numericSort(=>-size, =>-events)',
             emptyText: 'No compilation events',
             cols: [
                 {

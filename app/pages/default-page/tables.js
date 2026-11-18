@@ -60,7 +60,7 @@ function createPackagesList() {
                 debounce: true,
                 content: {
                     view: 'table',
-                    data: 'entries.[totalValue and entry.name ~= #.filter].sort(selfValue desc, totalValue desc)',
+                    data: 'entries.[totalValue and entry.name ~= #.filter].numericSort(=>-selfValue, =>-totalValue)',
                     limit: 15,
                     cols: [
                         {
@@ -100,7 +100,7 @@ function createModulesList() {
                     view: 'table',
                     data: `entries
                         .[totalValue and entry.name ~= #.filter]
-                        .sort(selfValue desc, totalValue desc)
+                        .numericSort(=>-selfValue, =>-totalValue)
                     `,
                     limit: 15,
                     cols: [
@@ -146,7 +146,7 @@ function createCallFrameList() {
                     view: 'table',
                     data: `
                         .[left | totalValue and entry.name ~= #.filter]
-                        .sort(left.selfValue desc, left.totalValue desc)
+                        .numericSort(=>-left.selfValue, =>-left.totalValue)
                     `,
                     limit: 15,
                     cols: [

@@ -86,7 +86,7 @@ const pageContent = [
                                 totalValue: package.totalValue,
                                 nestedValue: package.nestedValue
                             })
-                            .sort(selfValue desc, totalValue desc)
+                            .numericSort(=>-selfValue, =>-totalValue)
                         `,
                         cols: [
                             ...valueCols,
@@ -99,7 +99,7 @@ const pageContent = [
                             {
                                 header: 'Modules',
                                 className: 'number sampled-numbers',
-                                data: 'modules.sort(module.selfValue desc, module.totalValue desc)',
+                                data: 'modules.numericSort(=>-module.selfValue, =>-module.totalValue)',
                                 content: 'sampled-count-total{ hideZeroCount: true, count: module.count(=> totalValue?), total: size() }',
                                 details: [
                                     {
@@ -114,12 +114,12 @@ const pageContent = [
                                                 sorting: 'module.entry.name ascN',
                                                 content: 'module-badge:module.entry'
                                             },
-                                            callFramesCol('callFrames.sort(selfValue desc, totalValue desc)')
+                                            callFramesCol('callFrames.numericSort(=>-selfValue, =>-totalValue)')
                                         ]
                                     }
                                 ]
                             },
-                            callFramesCol('modules.callFrames.sort(selfValue desc, totalValue desc)', true)
+                            callFramesCol('modules.callFrames.numericSort(=>-selfValue, =>-totalValue)', true)
                         ]
                     }
                 }
@@ -164,7 +164,7 @@ const pageContent = [
                             totalValue: module.totalValue,
                             nestedValue: module.nestedValue
                         })
-                        .sort(selfValue desc, totalValue desc)
+                        .numericSort(=>-selfValue, =>-totalValue)
                     `,
                     cols: [
                         ...valueCols,
@@ -174,7 +174,7 @@ const pageContent = [
                             sorting: 'name ascN',
                             content: 'module-badge:module.entry'
                         },
-                        callFramesCol('callFrames.sort(selfValue desc, totalValue desc)')
+                        callFramesCol('callFrames.numericSort(=>-selfValue, =>-totalValue)')
                     ]
                 }
             }
