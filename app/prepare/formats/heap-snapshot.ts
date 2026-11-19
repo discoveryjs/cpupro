@@ -32,6 +32,9 @@ export type V8HeapSnapshot = {
     nodes: HeapSnapshotTable;
     edges: HeapSnapshotTable;
     strings: HeapSnapshotStrings | string[];
+    // The thread of the snapshot in a dataset of profiles, as a profile names its thread
+    _pid?: number;
+    _tid?: number;
     // Tables of the other sections the meta describes (trace_function_infos, samples, locations, scopes, ...),
     // and the parsed JSON of the rest (trace_tree)
     [section: string]: unknown;
@@ -52,6 +55,8 @@ export type UniformHeapSnapshot = {
     edges: HeapSnapshotTable;
     strings: HeapSnapshotStringTable;
     sections: Record<string, unknown>; // the other sections, e.g. locations, samples, scopes, trace_tree
+    pid: number | null;
+    tid: number | null;
 };
 
 // The fields of a section in the meta
@@ -82,7 +87,7 @@ export function isHeapSnapshot(data: unknown): data is V8HeapSnapshot {
 }
 
 export function extractFromHeapSnapshot(data: V8HeapSnapshot): UniformHeapSnapshot {
-    const { snapshot, nodes, edges, strings, ...sections } = data;
+    const { snapshot, nodes, edges, strings, _pid: pid, _tid: tid, ...sections } = data;
 
     return {
         snapshot,
@@ -91,7 +96,13 @@ export function extractFromHeapSnapshot(data: V8HeapSnapshot): UniformHeapSnapsh
         strings: Array.isArray(strings)
             ? new HeapSnapshotStringArray(strings)
             : strings,
-        sections
+        sections,
+        pid: typeof pid === 'number'
+            ? pid
+            : null,
+        tid: typeof tid === 'number'
+            ? tid
+            : null
     };
 }
 

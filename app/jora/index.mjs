@@ -7,6 +7,7 @@ import { methods as profileMethods, assertions as profileAssertions, getProfileO
 import { methods as samplesMethods } from './samples.js';
 import { methods as sourceMethods } from './source.js';
 import { methods as ownershipMethods } from './ownership.js';
+import { methods as heapSnapshotMethods } from './heap-snapshot.js';
 import { methods as filterMethods, assertions as filterAssertions } from './filters.js';
 import { methods as viewportMethods } from './viewport.js';
 import { methods as scopeMethods } from './scope.js';
@@ -87,6 +88,7 @@ export const methods = {
     ...sourceMethods,
     ...profileMethods,
     ...ownershipMethods,
+    ...heapSnapshotMethods,
     ...filterMethods,
     ...viewportMethods,
     ...scopeMethods,

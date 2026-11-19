@@ -2,7 +2,7 @@ import type { Dictionary } from './dictionary.js';
 import type { HeapSnapshotTable } from './formats/heap-snapshot.js';
 import type { HeapSnapshot } from './heap-snapshot.js';
 import type { SampledTreeDimension, SampledTreeSet } from './computations/sampled-tree-set.js';
-import type { CpuProModule } from './types.js';
+import type { CpuProCallFrame, CpuProCategory, CpuProModule, CpuProPackage } from './types.js';
 import { ProfileScriptsMap } from './preprocessing/scripts.js';
 import { SetAttributeFilter, type FilterOption } from './computations/attribute-filter.js';
 import { Population, PopulationFiltered } from './computations/population.js';
@@ -34,8 +34,9 @@ export type HeapSnapshotHolderTree = SampledTreeSet['source'];
 // frames of the scripts of holders in the session's dictionary, by which holders are broken down by modules
 // and packages. PERF: Functions are holders of the snapshot rather than call frames of the dictionary: hundreds
 // of thousands of functions take hundreds of ms and a hundred MiB of the heap as call frames, while their scripts
-// take a few ms. A function has many locations (its closures and the objects it constructs), found by their numbers
-export function resolveHolderLocations(snapshot: HeapSnapshot, dictionary: Dictionary) {
+// take a few ms. A function has many locations (its closures and the objects it constructs), found by their numbers.
+// A snapshot of a thread with profiles takes the scripts of the thread by their ids, the ids of the thread's isolate
+export function resolveHolderLocations(snapshot: HeapSnapshot, dictionary: Dictionary, threadScripts: ProfileScriptsMap | null) {
     const locations = snapshot.sections.locations as HeapSnapshotTable | undefined;
     const locationCount = locations?.length ?? 0;
     const callFrames = [
@@ -53,7 +54,7 @@ export function resolveHolderLocations(snapshot: HeapSnapshot, dictionary: Dicti
 
     const nodeFieldCount = snapshot.snapshot.meta.node_fields.length;
     const scriptIds = locations.columns.script_id;
-    const scriptsMap = new ProfileScriptsMap(dictionary, null);
+    const scriptsMap = threadScripts ?? new ProfileScriptsMap(dictionary, null);
     const scriptUrls = locationScriptUrls(snapshot, locations);
     const distinct = distinctLocations(locations, snapshot.nodes.columns.name, nodeFieldCount);
     const functionCount = distinct.firstLocations.length;
@@ -119,6 +120,62 @@ export function createHolder(snapshot: HeapSnapshot, index: number): HeapSnapsho
         line: locations.columns.line[location],
         column: locations.columns.column[location]
     };
+}
+
+// An entry of the session's dictionary whose holders a snapshot gives
+export type HeapSnapshotSubject =
+    | { kind: 'module'; entry: CpuProModule }
+    | { kind: 'package'; entry: CpuProPackage }
+    | { kind: 'category'; entry: CpuProCategory }
+    | { kind: 'callFrame'; entry: CpuProCallFrame };
+
+// The entries of the holders of a module, a package or a category, or of a call frame, the function at its script,
+// line and column; the holders of objects of a size, the largest first. The entries follow the class filter
+export function subjectHolderEntries(snapshot: HeapSnapshot, subject: HeapSnapshotSubject) {
+    const { dictionary, nodes, sourceIdToNode } = snapshot.holderTree;
+    const locations = snapshot.sections.locations as HeapSnapshotTable | undefined;
+    const entries = snapshot.breakdown.holders;
+    const result: HeapSnapshotHolderEntry[] = [];
+
+    for (let i = FUNCTION_HOLDERS; i < entries.length; i++) {
+        if (entries[i].samples === 0) {
+            continue;
+        }
+
+        const { module } = dictionary[nodes[sourceIdToNode[i]]] as CpuProCallFrame;
+        let held = false;
+
+        switch (subject.kind) {
+            case 'module':
+                held = module === subject.entry;
+                break;
+
+            case 'package':
+                held = module.package === subject.entry;
+                break;
+
+            case 'category':
+                held = module.category === subject.entry;
+                break;
+
+            case 'callFrame': {
+                const location = snapshot.holderLocations[i - FUNCTION_HOLDERS];
+
+                held =
+                    module.script !== null &&
+                    module.script === subject.entry.script &&
+                    locations!.columns.line[location] === subject.entry.line &&
+                    locations!.columns.column[location] === subject.entry.column;
+                break;
+            }
+        }
+
+        if (held) {
+            result.push(entries[i]);
+        }
+    }
+
+    return result.sort((left, right) => right.selfValue - left.selfValue);
 }
 
 // The holder of every node before the dominators give theirs: the root, the holders of located objects, and

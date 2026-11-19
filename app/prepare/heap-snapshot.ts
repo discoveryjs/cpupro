@@ -3,6 +3,7 @@ import type { HeapSnapshotTable, UniformHeapSnapshot, V8HeapSnapshot } from './f
 import type { CpuProThread } from './types.js';
 import type { Dictionary } from './dictionary.js';
 import type { WorkHandler } from './misc/work.js';
+import type { ProfileScriptsMap } from './preprocessing/scripts.js';
 import { exposeGetters } from './computations/misc.js';
 import { createSampledTreeSet, type SampledTreeSet } from './computations/sampled-tree-set.js';
 import {
@@ -50,9 +51,15 @@ export type HeapSnapshotClass = {
 // The functions of the snapshot's locations are the holders of objects, in modules of the session's dictionary;
 // the holder of every object comes with the dominator tree, and the breakdown of objects by holders when read
 export class HeapSnapshot {
-    static async create(data: UniformHeapSnapshot, thread: CpuProThread, dictionary: Dictionary, work: WorkHandler) {
+    static async create(
+        data: UniformHeapSnapshot,
+        thread: CpuProThread,
+        dictionary: Dictionary,
+        threadScripts: ProfileScriptsMap | null,
+        work: WorkHandler
+    ) {
         const heapSnapshot = await work('create heap snapshot', () =>
-            new HeapSnapshot(data, thread, dictionary)
+            new HeapSnapshot(data, thread, dictionary, threadScripts)
         );
 
         heapSnapshot.holderTrees = await createSampledTreeSet(dictionary, heapSnapshot.holderTree, work);
@@ -89,7 +96,12 @@ export class HeapSnapshot {
         shapes?: ReturnType<typeof objectShapes>;
     } = {};
 
-    private constructor(data: UniformHeapSnapshot, thread: CpuProThread, dictionary: Dictionary) {
+    private constructor(
+        data: UniformHeapSnapshot,
+        thread: CpuProThread,
+        dictionary: Dictionary,
+        threadScripts: ProfileScriptsMap | null
+    ) {
         const { snapshot, nodes, edges, strings, sections } = data;
         const { classes, nodeClasses } = classifyNodes(snapshot, nodes, strings);
         const nodeTypes = summarizeNodeTypes(snapshot, classes);
@@ -111,7 +123,7 @@ export class HeapSnapshot {
         this.selfSize = selfSize;
         this.objects = createObjectList(this);
 
-        const { locationHolders, holderLocations, tree } = resolveHolderLocations(this, dictionary);
+        const { locationHolders, holderLocations, tree } = resolveHolderLocations(this, dictionary, threadScripts);
 
         this.locationHolders = locationHolders;
         this.holderLocations = holderLocations;

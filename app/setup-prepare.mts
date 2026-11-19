@@ -8,7 +8,7 @@ import { Dictionary } from './prepare/dictionary.js';
 import { createProfile, Profile } from './prepare/profile.mjs';
 import { HeapSnapshot } from './prepare/heap-snapshot.js';
 import { ProfileLineType } from './prepare/lines/types.js';
-import { CpuProSession } from './prepare/types.js';
+import { CpuProSession, CpuProThread } from './prepare/types.js';
 import { createProfileSession } from './prepare/profile-session.mjs';
 import { createWorkHandler } from './prepare/misc/work.js';
 import { ProfileScriptsMap } from './prepare/preprocessing/scripts.js';
@@ -92,6 +92,8 @@ export default (async function(input: unknown, { rejectData, markers, setWorkTit
             }
         }
 
+        // the scripts of a thread by the ids of its isolate, which a heap snapshot of the thread shares
+        const threadScripts = new Map<CpuProThread, ProfileScriptsMap>();
         const runSessionTask = profilingDataset.sessions.length > 1
             ? work.withPrefix(`Session ${sessionIndex + 1}/${profilingDataset.sessions.length}`)
             : work;
@@ -164,6 +166,7 @@ export default (async function(input: unknown, { rejectData, markers, setWorkTit
 
             if (thread.profiles.length === 1) {
                 linkThreadScripts(thread, scriptsMap);
+                threadScripts.set(thread, scriptsMap);
             }
 
             // profiles accross all the dataset
@@ -185,6 +188,7 @@ export default (async function(input: unknown, { rejectData, markers, setWorkTit
                 heapSnapshotData,
                 thread,
                 dict,
+                threadScripts.get(thread) ?? null,
                 runSessionTask
             );
 

@@ -49,6 +49,7 @@ async function createSnapshot() {
         extractFromHeapSnapshot(await decode(bytes())),
         {} as CpuProThread,
         new Dictionary(() => {}),
+        null,
         noopWorkHandler
     );
 }

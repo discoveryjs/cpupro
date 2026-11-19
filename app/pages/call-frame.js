@@ -1,6 +1,7 @@
 const { SubsetCallTree, AncestorSubsetCallTree } = require('../prepare/computations/call-tree.js');
 const { SubsetTreeMetrics, AncestorSubsetTreeMetrics } = require('../prepare/computations/metrics.js');
 const { sessionExpandState } = require('./common.js');
+const { heapSnapshotHoldersExpand } = require('./default-page/heap-snapshot.js');
 const { resolveScopeProfileLine, resolveScopeProfileLineBreakdown } = require('../jora/profile.js');
 
 const descendantTree = {
@@ -342,7 +343,9 @@ const pageContent = [
         ...sessionExpandState('callframe-flame-graphs', true),
         tree: '=scopeBreakdown().callFrames.tree',
         subsetTreeValues: '=#.subsetTreeValues'
-    }
+    },
+
+    heapSnapshotHoldersExpand('callFrame')
 ];
 
 discovery.page.define('call-frame', {

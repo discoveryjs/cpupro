@@ -6,6 +6,7 @@ import { viewportRange } from './jora/viewport.js';
 import { subscribeSelectionSync } from './selection-sync.js';
 import { evaluateModule } from '../test/helpers/evaluate-module.js';
 import { decode as decodeHeapSnapshot } from './prepare/formats/heap-snapshot.js';
+import { subjectHolderEntries } from './prepare/heap-snapshot-holders.js';
 
 type Data = Awaited<ReturnType<typeof prepare>>;
 type Profile = Data['profiles'][number];
@@ -459,4 +460,37 @@ test('objects of a heap snapshot by their holders, of a class', async () => {
 
     breakdown.classFilter.allowAll();
     assert.deepEqual(holders(), [['(root)', 3, 66], ['Foo', 2, 56]]);
+});
+
+// A snapshot of the thread of a profile, written without the script objects of locations: Foo's location takes
+// the profile's script by its id, and the call frame of the profile at its line and column holds Foo and its string
+test('a heap snapshot beside a trace takes the thread and the scripts of its profile', async () => {
+    const snapshot = JSON.parse(locatedHeapSnapshotText);
+
+    snapshot.snapshot.meta.location_fields = ['object_index', 'script_id', 'line', 'column'];
+    snapshot.locations = [6, 1, 0, 0];
+
+    const base = { pid: 1, tid: 2, ts: 100, ph: 'P', cat: 'profile', id: 'first' };
+    const heapSnapshot = await decodeHeapSnapshot(bytesOf(JSON.stringify(snapshot)));
+    const data = await prepareData({
+        traceEvents: [
+            { ...base, name: 'Profile', args: { data: { startTime: 100 } } },
+            {
+                ...base,
+                name: 'ProfileChunk',
+                args: { data: { endTime: 140, cpuProfile: { nodes: cpuNodes, samples: [2, 2, 2] }, timeDeltas: [10, 10, 10] } }
+            }
+        ],
+        heapSnapshots: [{ ...heapSnapshot, _pid: 1, _tid: 2 }]
+    });
+    const [profile] = data.profiles;
+    const work = profile.callFrames.find(callFrame => callFrame.name === 'work')!;
+    const located = data.heapSnapshots[0];
+    const holderNames = (entries: { index: number; samples: number; selfValue: number }[]) =>
+        entries.map(({ index, samples, selfValue }) => [located.holders[index].name, samples, selfValue]);
+
+    assert.equal(located.thread, profile.thread);
+    assert.equal(located.objects[1].location!.module, work.module);
+    assert.deepEqual(holderNames(subjectHolderEntries(located, { kind: 'callFrame', entry: work })), [['Foo', 2, 56]]);
+    assert.deepEqual(holderNames(subjectHolderEntries(located, { kind: 'module', entry: work.module })), [['Foo', 2, 56]]);
 });

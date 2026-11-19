@@ -1,4 +1,5 @@
 import { sessionExpandState, valueCols } from './common.js';
+import { heapSnapshotHoldersExpand } from './default-page/heap-snapshot.js';
 
 const pageContent = [
     {
@@ -144,7 +145,9 @@ const pageContent = [
         ...sessionExpandState('module-flame-graphs', true),
         tree: '=scopeBreakdown().modules.tree',
         value: '='
-    }
+    },
+
+    heapSnapshotHoldersExpand('module')
 ];
 
 discovery.page.define('module', {

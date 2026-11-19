@@ -24,6 +24,12 @@ model.nav.menu.append({
 });
 
 model.nav.before('discovery-page', {
+    when: '#.data.profiles and #.data.heapSnapshots and #.page != "heap-snapshot"',
+    text: 'Heap snapshot',
+    href: '#heap-snapshot'
+});
+
+model.nav.before('discovery-page', {
     when: '#.data.defaultSession.shared.scripts and #.page != "scripts"',
     text: 'Scripts',
     href: '#scripts'

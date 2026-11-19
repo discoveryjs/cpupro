@@ -1,3 +1,5 @@
+import { sessionExpandState } from '../common.js';
+
 // input: a heap snapshot
 export const heapObjectLink = {
     view: 'link',
@@ -47,16 +49,19 @@ const dimensionTable = (header, dimension, badge) => filtered({
     ]
 });
 
-// The objects by their holders, the largest first; a row makes the holder it shows
+// Holder entries by their functions; a row makes the holder it shows
+const holderCols = [
+    { header: 'Function', content: 'text:#.heapSnapshot.holders[index].name' },
+    { header: 'Location', content: { view: 'context', data: '#.heapSnapshot.holders[index]', content: heapHolderLocation } },
+    ...metricCols
+];
+
+// The objects by their holders, the largest first
 const holdersTable = filtered({
     view: 'table',
     data: 'breakdown.holders.[samples].sort(selfValue desc)',
     limit: 15,
-    cols: [
-        { header: 'Function', content: 'text:#.heapSnapshot.holders[index].name' },
-        { header: 'Location', content: { view: 'context', data: '#.heapSnapshot.holders[index]', content: heapHolderLocation } },
-        ...metricCols
-    ]
+    cols: holderCols
 });
 
 // A class selects its objects for the holders, alone or with others
@@ -155,6 +160,55 @@ const objectGroups = [
         ]
     }
 ];
+
+// The objects held by the functions of a dictionary entry of a kind (module, package, category, callFrame) in the heap
+// snapshots of the scope profile's session. Holders come with the dominator tree, seconds over tens of millions of
+// objects, so the section is opened on request
+export const heapSnapshotHoldersExpand = kind => ({
+    view: 'expand',
+    when: '#.scopeProfile.thread.process.session.heapSnapshots',
+    className: 'trigger-outside',
+    ...sessionExpandState('heap-snapshot-holders', false),
+    header: 'text:"Heap snapshot objects held"',
+    content: {
+        view: 'list',
+        data: `
+            $subject: $;
+            #.scopeProfile.thread.process.session.heapSnapshots.({
+                heapSnapshot: $,
+                index: #.data.heapSnapshots.indexOf($),
+                holders: heapSnapshotHolders("${kind}", $subject)
+            })
+        `,
+        item: {
+            view: 'context',
+            context: '{ ...#, heapSnapshot }',
+            content: [
+                {
+                    view: 'block',
+                    content: [
+                        {
+                            view: 'text-numeric',
+                            data: `
+                                holders
+                                    ? \`\${holders.sum(=> samples)} objects of \${holders.sum(=> selfValue).bytes()} held by \${holders.size()} functions \`
+                                    : "No objects held by its functions "
+                            `
+                        },
+                        { view: 'link', href: '"#heap-snapshot:" + index', text: 'heap snapshot →' }
+                    ]
+                },
+                {
+                    view: 'table',
+                    when: 'holders',
+                    data: 'holders',
+                    limit: 15,
+                    cols: holderCols
+                }
+            ]
+        }
+    }
+});
 
 export const heapSnapshotSummary = {
     view: 'context',

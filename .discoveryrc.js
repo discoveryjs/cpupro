@@ -48,6 +48,7 @@ module.exports = {
             './pages/events.css',
             './pages/events.js',
             './pages/heap-object.js',
+            './pages/heap-snapshot.js',
             './pages/module.js',
             './pages/owner.js',
             './pages/package.js',
