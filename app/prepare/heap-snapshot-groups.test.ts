@@ -67,3 +67,25 @@ test('groups of heap snapshot objects', async () => {
     assert.deepEqual(snapshot.detached, { objectCount: 2, roots: [6] });
     assert.deepEqual(snapshot.shapes.groups, [{ shape: 5, object: 1, count: 2, selfSize: 110 }]);
 });
+
+// The div and its text node are a detached tree, the two strings of one content duplicates; a filter of groups
+// selects the objects of any of its groups
+test('groups of heap snapshot objects filter the holder breakdown', async () => {
+    const snapshot = await createSnapshot();
+    const { groupFilter, populationFiltered } = snapshot.breakdown;
+    const selfSize = () => populationFiltered.samplesTotal.reduce((sum, value) => sum + value, 0);
+
+    assert.deepEqual(snapshot.nodeGroups, new Uint8Array([0, 0, 0, 2, 2, 0, 1, 1]));
+
+    groupFilter.setSelection('include', ['detached']);
+    assert.equal(selfSize(), 55);
+
+    groupFilter.setSelection('include', ['detached', 'duplicate-strings']);
+    assert.equal(selfSize(), 105);
+
+    groupFilter.setSelection('exclude', ['other']);
+    assert.equal(selfSize(), 105);
+
+    groupFilter.allowAll();
+    assert.equal(selfSize(), 223);
+});

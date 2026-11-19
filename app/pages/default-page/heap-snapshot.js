@@ -83,16 +83,34 @@ const classFilterCol = {
 
 const classFilterSummary = {
     view: 'update-on-line-metrics-changes',
-    metrics: '=breakdown.classFilter',
-    content: {
-        view: 'block',
-        data: 'breakdown.classFilter',
-        content: [
-            'text:filterActive() ? `Objects of ${options.[#.heapSnapshot.breakdown.classFilter.filterOptionEnabled(key)].size()} of ${options.size()} classes ` : "Objects of all classes "',
-            { view: 'button', when: 'filterActive()', text: 'All classes', onClick: '=$filter: $; => $filter.allowAllFilter()' }
-        ]
-    }
+    metrics: '=[breakdown.classFilter, breakdown.groupFilter]',
+    content: [
+        {
+            view: 'block',
+            data: 'breakdown.classFilter',
+            content: [
+                'text:filterActive() ? `Objects of ${options.[#.heapSnapshot.breakdown.classFilter.filterOptionEnabled(key)].size()} of ${options.size()} classes ` : "Objects of all classes "',
+                { view: 'button', when: 'filterActive()', text: 'All classes', onClick: '=$filter: $; => $filter.allowAllFilter()' }
+            ]
+        },
+        {
+            view: 'block',
+            when: 'breakdown.groupFilter.filterActive()',
+            data: 'breakdown.groupFilter',
+            content: [
+                'text:`in ${options.[#.heapSnapshot.breakdown.groupFilter.filterOptionEnabled(key)].label.join(", ")} `',
+                { view: 'button', text: 'All objects', onClick: '=$filter: $; => $filter.allowAllFilter()' }
+            ]
+        }
+    ]
 };
+
+// The holders of the objects of a group alone
+const groupHoldersButton = key => ({
+    view: 'button',
+    text: 'Show their holders',
+    onClick: `=$filter: breakdown.groupFilter; => $filter.setFilterSelection("include", ["${key}"])`
+});
 
 // Objects by their links, classes, holders and sizes
 const objectsTable = (data, sorting) => ({
@@ -117,6 +135,7 @@ const objectGroups = [
         header: 'text:"Duplicate strings"',
         content: [
             'md:duplicateStrings | `${objectCount} string objects of ${strings.size()} contents waste ${wasted.bytes()}, the self sizes of all objects of a content but one. Strings longer than 1024 characters are cut by the snapshot, so strings of their prefix make a group.`',
+            groupHoldersButton('duplicate-strings'),
             {
                 view: 'table',
                 data: 'duplicateStrings.groups',
@@ -135,6 +154,7 @@ const objectGroups = [
         header: 'text:"Detached DOM nodes"',
         content: [
             'md:`${detached.objectCount} detached nodes, kept by ${detached.roots.size()} of them whose dominators aren\'t detached`',
+            groupHoldersButton('detached'),
             objectsTable(
                 'detached.roots.(#.heapSnapshot.objects[$]).sort(snapshot.retainedSizes[index] desc)',
                 'snapshot.retainedSizes[index] desc'

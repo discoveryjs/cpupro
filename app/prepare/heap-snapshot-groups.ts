@@ -210,6 +210,38 @@ export function objectShapes(snapshot: HeapSnapshot, limit: number) {
     };
 }
 
+// Groups of every node as bits, a node may be in several: objects of detached DOM trees, the detached nodes and
+// the nodes they dominate (the memory freed with detached trees), and duplicate strings. The groups of nodes come
+// with the dominator tree, a node takes a detached tree of its dominator; this is the groups of nodes before
+export const DETACHED_TREE_GROUP = 1;
+export const DUPLICATE_STRING_GROUP = 2;
+
+export function createNodeGroups(snapshot: HeapSnapshot) {
+    const { type: types, name: names, detachedness } = snapshot.nodes.columns;
+    const groups = new Uint8Array(types.length);
+    const { strings } = snapshot.duplicateStrings;
+    const stringType = nodeTypeNames(snapshot.snapshot).indexOf('string');
+    const duplicates = new Uint8Array(snapshot.strings.length);
+
+    for (let i = 0; i < strings.length; i++) {
+        duplicates[strings[i]] = 1;
+    }
+
+    for (let i = 0; i < types.length; i++) {
+        if (types[i] === stringType && duplicates[names[i]] === 1) {
+            groups[i] = DUPLICATE_STRING_GROUP;
+        }
+    }
+
+    for (let i = 0; detachedness !== undefined && i < detachedness.length; i++) {
+        if (detachedness[i] === DETACHED) {
+            groups[i] |= DETACHED_TREE_GROUP;
+        }
+    }
+
+    return groups;
+}
+
 // The indices of the largest values, accepted by a filter, the largest first. Values over the least of the kept
 // ones are collected, and cut to the limit when they are twice as many
 function largestIndices(values: ArrayLike<number>, limit: number, accept: (index: number) => boolean) {

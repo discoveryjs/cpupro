@@ -8,6 +8,7 @@ import { SetAttributeFilter, type FilterOption } from './computations/attribute-
 import { Population, PopulationFiltered } from './computations/population.js';
 import { defineEventClassIds } from './computations/population-filter.js';
 import { createSampleBreakdown } from './computations/metrics.js';
+import { DETACHED_TREE_GROUP, DUPLICATE_STRING_GROUP } from './heap-snapshot-groups.js';
 
 // The holder of an object is the function its memory is attributed to: the function of the object's location
 // (a closure's function, the constructor of an object), else the holder of its immediate dominator, the object
@@ -216,15 +217,17 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
         values,
         trees.source.sourceIdToNode.length,
         undefined,
-        nodeClassEvents(snapshot)
+        nodeEventClasses(snapshot)
     );
     const populationFiltered = new PopulationFiltered(population);
     const { recomputeMetrics, dimensions } = createSampleBreakdown(populationFiltered, trees.sampledTrees);
     const classFilter = createClassFilter(snapshot, populationFiltered);
+    const groupFilter = createGroupFilter(snapshot, populationFiltered);
     const breakdown = {
         population,
         populationFiltered,
         classFilter,
+        groupFilter,
         recomputeMetrics
     } as HeapSnapshotHolderBreakdown;
 
@@ -253,6 +256,52 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
     });
 
     return breakdown;
+}
+
+// A filter of objects by their groups: objects of detached DOM trees, duplicate strings and the other objects.
+// An object may be in several groups, then it's accepted by any of them. Objects are events of event classes
+// by their groups too, so the population accepts their records by class
+function createGroupFilter(snapshot: HeapSnapshot, population: PopulationFiltered) {
+    const groupOptions: [key: string, label: string, group: number][] = [
+        ['other', 'Other objects', 0],
+        ['detached', 'Detached DOM trees', DETACHED_TREE_GROUP],
+        ['duplicate-strings', 'Duplicate strings', DUPLICATE_STRING_GROUP]
+    ];
+    const filter = new SetAttributeFilter('group', 'Group', groupOptions.map(([key, label]) => ({
+        key,
+        label
+    })));
+    const groupCount = DETACHED_TREE_GROUP | DUPLICATE_STRING_GROUP;
+
+    filter.subscribe(() => {
+        let accepts: Uint8Array | null = null;
+
+        if (filter.active) {
+            accepts = new Uint8Array(groupCount + 1);
+
+            for (let value = 0; value <= groupCount; value++) {
+                for (const [key, , group] of groupOptions) {
+                    const member = group === 0
+                        ? value === 0
+                        : (value & group) !== 0;
+
+                    if (member && filter.isEnabled(key)) {
+                        accepts[value] = 1;
+                    }
+                }
+            }
+        }
+
+        population.filter.set({
+            key: 'group',
+            domain: 'event',
+            size: snapshot.nodes.length,
+            values: snapshot.nodeGroups,
+            accepts
+        });
+    });
+
+    return filter;
 }
 
 // A filter of objects by their classes: an option per class of objects, keyed by the index of the class. Objects
@@ -299,6 +348,7 @@ export type HeapSnapshotHolderBreakdown = {
     population: Population;
     populationFiltered: PopulationFiltered;
     classFilter: SetAttributeFilter;
+    groupFilter: SetAttributeFilter;
     recomputeMetrics: () => void;
     readonly holders: HeapSnapshotHolderEntry[];
 } & Partial<Record<SampledTreeDimension, ReturnType<typeof createSampleBreakdown>['dimensions'][number]>>;
@@ -326,25 +376,44 @@ function holderEntries(population: PopulationFiltered) {
     return entries;
 }
 
-// Event classes of nodes by their classes: a class takes its first node
-function nodeClassEvents(snapshot: HeapSnapshot) {
-    const { nodeClasses, classes } = snapshot;
-    const keyClasses = new Uint32Array(classes.length);
-    const events = new Uint32Array(classes.length);
+// Event classes of nodes by their classes and groups, so filters of classes and of groups accept the records
+// of event classes rather than every object: an event class per class and groups of a node, numbered in the order
+// of their first nodes; the records key events by their event classes
+function nodeEventClasses(snapshot: HeapSnapshot) {
+    const { nodeClasses, nodeGroups, classes } = snapshot;
+    const groupCount = (DETACHED_TREE_GROUP | DUPLICATE_STRING_GROUP) + 1;
+    const combinedClasses = new Int32Array(classes.length * groupCount).fill(-1);
+    const events: number[] = [];
+    let keys: Uint16Array | Uint32Array = new Uint16Array(nodeClasses.length);
+
+    for (let i = 0; i < nodeClasses.length; i++) {
+        const combined = nodeClasses[i] * groupCount + nodeGroups[i];
+        let eventClass = combinedClasses[combined];
+
+        if (eventClass === -1) {
+            eventClass = events.push(i) - 1;
+            combinedClasses[combined] = eventClass;
+
+            // PERF: Event classes rarely outgrow 16 bits, then their node-sized vector takes half the memory
+            if (eventClass === 0x10000) {
+                keys = Uint32Array.from(keys);
+            }
+        }
+
+        keys[i] = eventClass;
+    }
+
+    const keyClasses = new Uint32Array(events.length);
 
     for (let i = 0; i < keyClasses.length; i++) {
         keyClasses[i] = i;
     }
 
-    for (let i = nodeClasses.length - 1; i >= 0; i--) {
-        events[nodeClasses[i]] = i;
-    }
-
     return defineEventClassIds({
-        keys: nodeClasses,
+        keys,
         keyClasses,
-        events,
-        values: new Set()
+        events: Uint32Array.from(events),
+        values: new Set([nodeClasses, nodeGroups])
     });
 }
 

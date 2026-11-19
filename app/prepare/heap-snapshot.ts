@@ -11,7 +11,8 @@ import {
     computeDominatorTree,
     computeFirstEdges,
     computeRetainers,
-    inheritHolders
+    inheritValues,
+    type InheritedValues
 } from './heap-snapshot-graph.js';
 import {
     UNKNOWN_HOLDER,
@@ -23,7 +24,14 @@ import {
     type HeapSnapshotHolderTree
 } from './heap-snapshot-holders.js';
 import { classObjects, createLazyList, createObjectList, type HeapSnapshotObject } from './heap-snapshot-objects.js';
-import { detachedObjects, duplicateStrings, largestObjects, objectShapes } from './heap-snapshot-groups.js';
+import {
+    DETACHED_TREE_GROUP,
+    createNodeGroups,
+    detachedObjects,
+    duplicateStrings,
+    largestObjects,
+    objectShapes
+} from './heap-snapshot-groups.js';
 
 // The nodes of a type: their number and the sum of their self sizes
 export type HeapSnapshotNodeType = {
@@ -86,7 +94,7 @@ export class HeapSnapshot {
 
     #firstEdges: Uint32Array | null = null;
     #retainers: ReturnType<typeof computeRetainers> | null = null;
-    #dominatorTree: { dominators: Uint32Array; retainedSizes: Float64Array; holders: Uint32Array } | null = null;
+    #dominatorTree: { dominators: Uint32Array; retainedSizes: Float64Array; holders: Uint32Array; groups: Uint8Array } | null = null;
     #distances: Uint32Array | null = null;
     #breakdown: ReturnType<typeof createHolderBreakdown> | null = null;
     #groups: {
@@ -145,7 +153,8 @@ export class HeapSnapshot {
             'largestObjects',
             'duplicateStrings',
             'detached',
-            'shapes'
+            'shapes',
+            'nodeGroups'
         ]);
     }
 
@@ -210,6 +219,11 @@ export class HeapSnapshot {
         return this.#groups.shapes ??= objectShapes(this, 500);
     }
 
+    // Per node: its groups as bits, see heap-snapshot-groups
+    get nodeGroups(): Uint8Array {
+        return this.#getDominatorTree().groups;
+    }
+
     // Per node: the number of strong edges on a shortest path from the root, NO_NODE out of reach
     get distances(): Uint32Array {
         if (this.#distances === null) {
@@ -230,38 +244,49 @@ export class HeapSnapshot {
         const { dominator, retained_size: retainedSize } = this.nodes.columns;
 
         if (this.#dominatorTree === null && dominator !== undefined && retainedSize !== undefined) {
-            const holders = createNodeHolders(this);
+            const inherited = this.#inheritedValues();
 
-            inheritHolders(dominator as Uint32Array, holders, UNKNOWN_HOLDER);
+            inheritValues(dominator as Uint32Array, inherited);
             this.#dominatorTree = {
                 dominators: dominator as Uint32Array,
                 retainedSizes: retainedSize instanceof Float64Array
                     ? retainedSize
                     : Float64Array.from(retainedSize),
-                holders
+                holders: inherited.holders,
+                groups: inherited.groups
             };
         }
 
         if (this.#dominatorTree === null) {
-            const holders = createNodeHolders(this);
+            const inherited = this.#inheritedValues();
             const { dominators, retainedSizes } = computeDominatorTree(
                 this.firstEdges,
                 this.edges.columns.to_node as Uint32Array,
                 this.edges.columns.type as Uint8Array,
                 this.#weakEdgeType(),
                 this.nodes.columns.self_size,
-                holders,
-                UNKNOWN_HOLDER
+                inherited
             );
 
             this.#dominatorTree = {
                 dominators,
                 retainedSizes,
-                holders
+                holders: inherited.holders,
+                groups: inherited.groups
             };
         }
 
         return this.#dominatorTree;
+    }
+
+    // Holders and groups of nodes before a node takes those of its dominator
+    #inheritedValues(): InheritedValues {
+        return {
+            holders: createNodeHolders(this),
+            unheld: UNKNOWN_HOLDER,
+            groups: createNodeGroups(this),
+            inheritedGroup: DETACHED_TREE_GROUP
+        };
     }
 
     #weakEdgeType() {

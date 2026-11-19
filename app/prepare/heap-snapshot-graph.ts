@@ -69,16 +69,23 @@ export function edgeOwner(firstEdges: Uint32Array, edge: number) {
 // gives every edge its target's index and counts the predecessors after a node, so predecessors take one more pass,
 // in turn over nodes and edges; semi-NCA stops at the lowest semidominator a node may have, which most nodes of
 // a heap reach early. Over tens of millions of nodes it takes 1.5 s rather than 2.5 s.
-// Holders, when given, are values per node that a node takes from its immediate dominator when it has none (its value
-// is `unheld`), in the same pass over the order that places dominators: the dominator's value is final by then
+// Inherited values, when given, a node takes from its immediate dominator in the same pass over the order that places
+// dominators, as the dominator's values are final by then: its holder when it has none (`unheld`), and the inherited
+// group of its groups (a bit), the group of the nodes a node of the group dominates
+export type InheritedValues = {
+    holders: Uint32Array;
+    unheld: number;
+    groups: Uint8Array;
+    inheritedGroup: number;
+};
+
 export function computeDominatorTree(
     firstEdges: Uint32Array,
     toNodes: Uint32Array,
     edgeTypes: Uint8Array,
     weakType: number,
     selfSizes: ArrayLike<number>,
-    holders: Uint32Array | null = null,
-    unheld = 0
+    inherited: InheritedValues | null = null
 ) {
     const nodeCount = firstEdges.length - 1;
     const strong = { firstEdges, toNodes, edgeTypes, weakType };
@@ -100,6 +107,13 @@ export function computeDominatorTree(
         orderedRetainedSizes[orderedDominators[i]] += orderedRetainedSizes[i];
     }
 
+    const holders = inherited !== null
+        ? inherited.holders
+        : null;
+    const groups = inherited?.groups;
+    const unheld = inherited?.unheld;
+    const inheritedGroup = inherited?.inheritedGroup ?? 0;
+
     // nodes out of reach retain their own memory only
     for (let i = 0; i < nodeCount; i++) {
         retainedSizes[i] = selfSizes[i];
@@ -118,8 +132,12 @@ export function computeDominatorTree(
 
         dominators[node] = dominator;
 
-        if (holders !== null && holders[node] === unheld) {
-            holders[node] = holders[dominator];
+        if (holders !== null) {
+            if (holders[node] === unheld) {
+                holders[node] = holders[dominator];
+            }
+
+            groups![node] |= groups![dominator] & inheritedGroup;
         }
     }
 
@@ -129,9 +147,15 @@ export function computeDominatorTree(
     };
 }
 
-// Holders given with a dominator tree: a node without a value (`unheld`) takes the value of its nearest dominator
-// with one. A path of dominators up to a held node takes its value at once
-export function inheritHolders(dominators: Uint32Array, holders: Uint32Array, unheld: number) {
+// Values inherited by a given dominator tree, see InheritedValues
+export function inheritValues(dominators: Uint32Array, inherited: InheritedValues) {
+    inheritHolders(dominators, inherited.holders, inherited.unheld);
+    inheritGroup(dominators, inherited.groups, inherited.inheritedGroup);
+}
+
+// A node without a holder (`unheld`) takes the holder of its nearest dominator with one. A path of dominators up to
+// a held node takes its holder at once
+function inheritHolders(dominators: Uint32Array, holders: Uint32Array, unheld: number) {
     const path = new Uint32Array(dominators.length);
 
     for (let i = 0; i < dominators.length; i++) {
@@ -148,6 +172,33 @@ export function inheritHolders(dominators: Uint32Array, holders: Uint32Array, un
         while (length > 0) {
             holders[path[--length]] = holder;
         }
+    }
+}
+
+// A node takes a group of its nearest dominator in it: a path of dominators up to a node of the group or the root
+// takes its group at once, a node out of the group is checked once, flagged as seen by the bit above the groups
+function inheritGroup(dominators: Uint32Array, groups: Uint8Array, group: number) {
+    const seen = 0x80;
+    const path = new Uint32Array(dominators.length);
+
+    for (let i = 0; i < dominators.length; i++) {
+        let length = 0;
+        let node = i;
+
+        while ((groups[node] & (group | seen)) === 0 && dominators[node] !== NO_NODE) {
+            path[length++] = node;
+            node = dominators[node];
+        }
+
+        const mark = groups[node] & group;
+
+        while (length > 0) {
+            groups[path[--length]] |= mark | seen;
+        }
+    }
+
+    for (let i = 0; i < groups.length; i++) {
+        groups[i] &= ~seen;
     }
 }
 
