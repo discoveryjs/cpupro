@@ -248,7 +248,7 @@ export const heapSnapshotHoldersExpand = kind => ({
                                     : "No objects held by its functions "
                             `
                         },
-                        { view: 'link', href: '"#heap-snapshot:" + index', text: 'heap snapshot →' }
+                        { view: 'link', href: '=index.pageLink("heap-snapshot")', text: 'heap snapshot →' }
                     ]
                 },
                 {
