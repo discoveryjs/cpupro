@@ -22,6 +22,7 @@ import {
     type HeapSnapshotHolderTree
 } from './heap-snapshot-holders.js';
 import { classObjects, createLazyList, createObjectList, type HeapSnapshotObject } from './heap-snapshot-objects.js';
+import { detachedObjects, duplicateStrings, largestObjects, objectShapes } from './heap-snapshot-groups.js';
 
 // The nodes of a type: their number and the sum of their self sizes
 export type HeapSnapshotNodeType = {
@@ -81,6 +82,12 @@ export class HeapSnapshot {
     #dominatorTree: { dominators: Uint32Array; retainedSizes: Float64Array; holders: Uint32Array } | null = null;
     #distances: Uint32Array | null = null;
     #breakdown: ReturnType<typeof createHolderBreakdown> | null = null;
+    #groups: {
+        largestObjects?: number[];
+        duplicateStrings?: ReturnType<typeof duplicateStrings>;
+        detached?: ReturnType<typeof detachedObjects>;
+        shapes?: ReturnType<typeof objectShapes>;
+    } = {};
 
     private constructor(data: UniformHeapSnapshot, thread: CpuProThread, dictionary: Dictionary) {
         const { snapshot, nodes, edges, strings, sections } = data;
@@ -122,7 +129,11 @@ export class HeapSnapshot {
             'retainedSizes',
             'nodeHolders',
             'distances',
-            'breakdown'
+            'breakdown',
+            'largestObjects',
+            'duplicateStrings',
+            'detached',
+            'shapes'
         ]);
     }
 
@@ -167,6 +178,24 @@ export class HeapSnapshot {
         }
 
         return this.#breakdown;
+    }
+
+    // Groups of objects, found when read: the indices of the largest objects by retained size, duplicate strings,
+    // detached DOM nodes, objects by their shapes
+    get largestObjects() {
+        return this.#groups.largestObjects ??= largestObjects(this, 50);
+    }
+
+    get duplicateStrings() {
+        return this.#groups.duplicateStrings ??= duplicateStrings(this, 500);
+    }
+
+    get detached() {
+        return this.#groups.detached ??= detachedObjects(this);
+    }
+
+    get shapes() {
+        return this.#groups.shapes ??= objectShapes(this, 500);
     }
 
     // Per node: the number of strong edges on a shortest path from the root, NO_NODE out of reach

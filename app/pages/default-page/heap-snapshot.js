@@ -51,6 +51,73 @@ const holdersTable = {
     ]
 };
 
+// Objects by their links, classes, holders and sizes
+const objectsTable = (data, sorting) => ({
+    view: 'table',
+    data,
+    limit: 15,
+    cols: [
+        { header: 'Object', content: heapObjectLink },
+        { header: 'Class', content: 'text:class.name' },
+        { header: 'Holder', content: 'text:holder.name' },
+        { header: 'Retained size', align: 'right', sorting, content: 'text:snapshot.retainedSizes[index].bytes()' },
+        { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' }
+    ]
+});
+
+const objectGroups = [
+    'h2:"Largest objects"',
+    'md:"Objects of the largest retained sizes; an object a listed one dominates is in its retained size, so it isn\'t listed."',
+    objectsTable('largestObjects.(#.heapSnapshot.objects[$])', 'snapshot.retainedSizes[index] desc'),
+    {
+        view: 'expand',
+        header: 'text:"Duplicate strings"',
+        content: [
+            'md:duplicateStrings | `${objectCount} string objects of ${strings.size()} contents waste ${wasted.bytes()}, the self sizes of all objects of a content but one. Strings longer than 1024 characters are cut by the snapshot, so strings of their prefix make a group.`',
+            {
+                view: 'table',
+                data: 'duplicateStrings.groups',
+                limit: 15,
+                cols: [
+                    { header: 'String', content: 'text:value.size() > 120 ? value[:120] + "…" : value' },
+                    { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
+                    { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' },
+                    { header: 'Wasted', align: 'right', sorting: 'wasted desc', content: 'text:wasted.bytes()' }
+                ]
+            }
+        ]
+    },
+    {
+        view: 'expand',
+        header: 'text:"Detached DOM nodes"',
+        content: [
+            'md:`${detached.objectCount} detached nodes, kept by ${detached.roots.size()} of them whose dominators aren\'t detached`',
+            objectsTable(
+                'detached.roots.(#.heapSnapshot.objects[$]).sort(snapshot.retainedSizes[index] desc)',
+                'snapshot.retainedSizes[index] desc'
+            )
+        ]
+    },
+    {
+        view: 'expand',
+        header: 'text:"Shapes"',
+        content: [
+            'md:"Objects by their shapes (V8\'s hidden classes), the most shared first."',
+            {
+                view: 'table',
+                data: 'shapes.groups',
+                limit: 15,
+                cols: [
+                    { header: 'Shape', content: { view: 'context', data: '#.heapSnapshot.objects[shape]', content: heapObjectLink } },
+                    { header: 'Class', content: 'text:#.heapSnapshot.objects[object].class.name' },
+                    { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
+                    { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' }
+                ]
+            }
+        ]
+    }
+];
+
 export const heapSnapshotSummary = {
     view: 'context',
     context: '{ ...#, heapSnapshot: $ }',
@@ -101,6 +168,7 @@ export const heapSnapshotSummary = {
             header: 'text:"Functions"',
             content: holdersTable
         },
+        ...objectGroups,
         'h2:"Types"',
         {
             view: 'table',
