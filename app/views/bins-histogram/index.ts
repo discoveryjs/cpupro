@@ -81,10 +81,12 @@ export function drawBinsHistogram(
     const columnValue = peaks ? columnPeak : columnSum;
 
     if (range && viewport && range.end > range.start && viewport.end > viewport.start) {
-        const binSize = (range.end - range.start) / bins.length;
+        const rangeLength = range.end - range.start;
 
-        columns.offset = (viewport.start - range.start) / binSize;
-        columns.count = (viewport.end - viewport.start) / binSize;
+        // Bins across a share of the range: a viewport equal to the range spans exactly all of its bins, while
+        // dividing by the bin size may give a fraction more and merge columns of a level up at some lengths
+        columns.offset = bins.length * ((viewport.start - range.start) / rangeLength);
+        columns.count = bins.length * ((viewport.end - viewport.start) / rangeLength);
     }
 
     columns.size = binsPerColumn(columns.count, bins.length, width / dpr, dpr);

@@ -646,6 +646,21 @@ test.each([
     assert.deepEqual(Array.from(api.state.segments), row.segments);
 });
 
+// Lengths where dividing by the bin size gives a fraction more than 2000 bins
+test.each([26.1, 28, 31.5])('a zoomed ruler over a window from 10 to %s equal to the zoom has 500 columns', async end => {
+    const { profile } = await createProfileFixture();
+    const props = {
+        window: { value: { scopeViewport: { start: 10, end }, binCount: 2000 } },
+        zoom: true
+    };
+
+    profile.timeline.zoom.selection.setRange(10, end);
+
+    const { api } = mount(createRulerHarness(), props, { primaryProfile: profile }, 1000);
+
+    assert.equal(api.state.segments.length, 501);
+});
+
 // Bins are half a unit; the zoom is across 8 pixels
 test.each([
     [{ start: 13, end: 29 }, 1.5, [8, 15, 4, 8]],

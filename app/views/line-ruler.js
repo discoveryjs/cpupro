@@ -6,9 +6,11 @@ const { binsPerColumn } = require('./bins-histogram/index.js');
 // Columns of histograms with bins over the grid showing a range: segments at boundaries of the columns
 // within the range, the edge ones may be clipped
 function gridColumns(grid, range, width) {
-    const step = (grid.range.end - grid.range.start) / grid.count;
+    const gridLength = grid.range.end - grid.range.start;
+    const step = gridLength / grid.count;
+    // Bins across a share of the grid, as histograms count them
     const columnStep = step * binsPerColumn(
-        (range.end - range.start) / step,
+        grid.count * ((range.end - range.start) / gridLength),
         grid.count,
         width,
         window.devicePixelRatio || 1

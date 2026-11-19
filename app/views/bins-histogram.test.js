@@ -321,6 +321,18 @@ test('zooming in moves columns continuously and splits merged columns keeping th
     ]);
 });
 
+test('a viewport equal to the range shows all of its bins in columns of the same merge level at any length', () => {
+    const bins = new Uint8Array(2000).fill(1);
+    // Timestamps in microseconds, lengths of about 4 s where dividing by the bin size gives a fraction more bins
+    const start = 525578120861;
+
+    for (let length = 4098000; length <= 4102000; length += 100) {
+        const range = { start, end: start + length };
+
+        assert.equal(bars(1000, 1, { bins, range, viewport: { ...range } }).length, 500);
+    }
+});
+
 test('degenerate ranges and viewports place bins across the canvas', () => {
     const bins = [1, 2];
 
