@@ -437,3 +437,26 @@ test('objects of a heap snapshot by their holders', async () => {
         [['https://example.com/app.js', 56]]
     );
 });
+
+// The class filter selects the objects of classes: the strings of the snapshot are held by Foo and by the root
+test('objects of a heap snapshot by their holders, of a class', async () => {
+    const heapSnapshot = (await prepareData(await decodeHeapSnapshot(bytesOf(locatedHeapSnapshotText)))).heapSnapshots[0];
+    const { breakdown } = heapSnapshot;
+    const stringClass = heapSnapshot.classes.find(nodeClass => nodeClass.name === '(string)')!;
+    const holders = () => breakdown.holders
+        .filter(entry => entry.samples > 0)
+        .map(({ index, samples, selfValue }) => [heapSnapshot.holders[index].name, samples, selfValue]);
+
+    breakdown.classFilter.setSelection('include', [String(stringClass.index)]);
+    assert.deepEqual(holders(), [['(root)', 1, 40], ['Foo', 1, 24]]);
+    assert.deepEqual(
+        (breakdown.modules as { dict: { filtered: { entries: { entry: { script: { url: string } | null }; selfValue: number }[] } } })
+            .dict.filtered.entries
+            .filter(entry => entry.entry.script !== null)
+            .map(entry => [entry.entry.script!.url, entry.selfValue]),
+        [['https://example.com/app.js', 24]]
+    );
+
+    breakdown.classFilter.allowAll();
+    assert.deepEqual(holders(), [['(root)', 3, 66], ['Foo', 2, 56]]);
+});

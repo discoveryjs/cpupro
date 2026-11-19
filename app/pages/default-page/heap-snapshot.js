@@ -29,9 +29,17 @@ const metricCols = [
 ];
 
 // The objects by the modules or packages of their holders, the largest first
-const dimensionTable = (header, dimension, badge) => ({
+// Tables of the objects of the classes the class filter selects follow its changes
+const filtered = content => ({
+    view: 'update-on-line-metrics-changes',
+    metrics: '=breakdown.populationFiltered',
+    debounce: true,
+    content
+});
+
+const dimensionTable = (header, dimension, badge) => filtered({
     view: 'table',
-    data: `breakdown.${dimension}.dict.all.entries.[samples].sort(selfValue desc)`,
+    data: `breakdown.${dimension}.dict.filtered.entries.[samples].sort(selfValue desc)`,
     limit: 15,
     cols: [
         { header, className: 'main', content: `${badge}:entry` },
@@ -40,7 +48,7 @@ const dimensionTable = (header, dimension, badge) => ({
 });
 
 // The objects by their holders, the largest first; a row makes the holder it shows
-const holdersTable = {
+const holdersTable = filtered({
     view: 'table',
     data: 'breakdown.holders.[samples].sort(selfValue desc)',
     limit: 15,
@@ -49,6 +57,36 @@ const holdersTable = {
         { header: 'Location', content: { view: 'context', data: '#.heapSnapshot.holders[index]', content: heapHolderLocation } },
         ...metricCols
     ]
+});
+
+// A class selects its objects for the holders, alone or with others
+const classFilterCol = {
+    header: 'Holders',
+    content: [
+        {
+            view: 'checkbox',
+            checked: '=#.heapSnapshot.breakdown.classFilter.filterOptionEnabled(index + "")',
+            onChange: '=$key: index + ""; => #.heapSnapshot.breakdown.classFilter.setFilterOption($key, $)'
+        },
+        {
+            view: 'button',
+            text: 'Only',
+            onClick: '=$key: index + ""; => #.heapSnapshot.breakdown.classFilter.setFilterSelection("include", [$key])'
+        }
+    ]
+};
+
+const classFilterSummary = {
+    view: 'update-on-line-metrics-changes',
+    metrics: '=breakdown.classFilter',
+    content: {
+        view: 'block',
+        data: 'breakdown.classFilter',
+        content: [
+            'text:filterActive() ? `Objects of ${options.[#.heapSnapshot.breakdown.classFilter.filterOptionEnabled(key)].size()} of ${options.size()} classes ` : "Objects of all classes "',
+            { view: 'button', when: 'filterActive()', text: 'All classes', onClick: '=$filter: $; => $filter.allowAllFilter()' }
+        ]
+    }
 };
 
 // Objects by their links, classes, holders and sizes
@@ -149,18 +187,24 @@ export const heapSnapshotSummary = {
         },
         'h2:"Classes"',
         {
-            view: 'table',
-            data: 'classes.[count > 0].sort(selfSize desc)',
-            limit: 50,
-            cols: [
-                { header: 'Class', content: 'text:name', details: classObjects },
-                { header: 'Type', content: 'text:type' },
-                { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
-                { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' }
-            ]
+            view: 'update-on-line-metrics-changes',
+            metrics: '=breakdown.classFilter',
+            content: {
+                view: 'table',
+                data: 'classes.[count > 0].sort(selfSize desc)',
+                limit: 50,
+                cols: [
+                    { header: 'Class', content: 'text:name', details: classObjects },
+                    { header: 'Type', content: 'text:type' },
+                    { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
+                    { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' },
+                    classFilterCol
+                ]
+            }
         },
         'h2:"Holders"',
         'md:"The function an object\'s memory is attributed to: the function of its location (a closure\'s function, the constructor of an object), else the holder of the object that alone keeps it. Memory the roots keep without a located object is held by `(root)`."',
+        classFilterSummary,
         dimensionTable('Package', 'packages', 'package-badge'),
         dimensionTable('Module', 'modules', 'module-badge'),
         {

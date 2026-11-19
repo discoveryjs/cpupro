@@ -4,6 +4,7 @@ import type { HeapSnapshot } from './heap-snapshot.js';
 import type { SampledTreeDimension, SampledTreeSet } from './computations/sampled-tree-set.js';
 import type { CpuProModule } from './types.js';
 import { ProfileScriptsMap } from './preprocessing/scripts.js';
+import { SetAttributeFilter, type FilterOption } from './computations/attribute-filter.js';
 import { Population, PopulationFiltered } from './computations/population.js';
 import { defineEventClassIds } from './computations/population-filter.js';
 import { createSampleBreakdown } from './computations/metrics.js';
@@ -145,7 +146,9 @@ export function createNodeHolders(snapshot: HeapSnapshot) {
 
 // The objects of a snapshot as a population of holders: an object is an event of its holder, of the value of its self
 // size and of the event class of its node class; and the breakdown of the population by the holders, their modules,
-// packages, categories and owners. The entries of holders are made when read, they may be hundreds of thousands
+// packages, categories and owners. The class filter selects the objects of classes, the filtered metrics of
+// dimensions and the entries of holders follow it. The entries of holders are made when read after a change, they
+// may be hundreds of thousands
 export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTreeSet) {
     const selfSizes = snapshot.nodes.columns.self_size;
     const values = selfSizes instanceof Uint32Array
@@ -160,9 +163,11 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
     );
     const populationFiltered = new PopulationFiltered(population);
     const { recomputeMetrics, dimensions } = createSampleBreakdown(populationFiltered, trees.sampledTrees);
+    const classFilter = createClassFilter(snapshot, populationFiltered);
     const breakdown = {
         population,
         populationFiltered,
+        classFilter,
         recomputeMetrics
     } as HeapSnapshotHolderBreakdown;
 
@@ -172,13 +177,17 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
         breakdown[trees.dimensions[i]] = dimensions[i];
     }
 
+    populationFiltered.subscribe(() => {
+        holders = null;
+    });
+
     Object.defineProperty(breakdown, 'holders', {
         enumerable: true,
         get() {
             let entries = holders?.deref();
 
             if (entries === undefined) {
-                entries = holderEntries(population);
+                entries = holderEntries(populationFiltered);
                 holders = new WeakRef(entries);
             }
 
@@ -189,9 +198,50 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
     return breakdown;
 }
 
+// A filter of objects by their classes: an option per class of objects, keyed by the index of the class. Objects
+// are events of their classes' event classes, so the population accepts their records by class
+function createClassFilter(snapshot: HeapSnapshot, population: PopulationFiltered) {
+    const { classes, nodeClasses } = snapshot;
+    const options: FilterOption[] = [];
+
+    for (let i = 0; i < classes.length; i++) {
+        if (classes[i].count > 0) {
+            options.push({
+                key: String(i),
+                label: classes[i].name
+            });
+        }
+    }
+
+    const filter = new SetAttributeFilter('class', 'Class', options);
+
+    filter.subscribe(() => {
+        let accepts: Uint8Array | null = null;
+
+        if (filter.active) {
+            accepts = new Uint8Array(classes.length);
+
+            for (let i = 0; i < accepts.length; i++) {
+                accepts[i] = filter.isEnabled(String(i)) ? 1 : 0;
+            }
+        }
+
+        population.filter.set({
+            key: 'class',
+            domain: 'event',
+            size: nodeClasses.length,
+            values: nodeClasses,
+            accepts
+        });
+    });
+
+    return filter;
+}
+
 export type HeapSnapshotHolderBreakdown = {
     population: Population;
     populationFiltered: PopulationFiltered;
+    classFilter: SetAttributeFilter;
     recomputeMetrics: () => void;
     readonly holders: HeapSnapshotHolderEntry[];
 } & Partial<Record<SampledTreeDimension, ReturnType<typeof createSampleBreakdown>['dimensions'][number]>>;
@@ -204,7 +254,7 @@ export type HeapSnapshotHolderEntry = {
     selfValue: number;
 };
 
-function holderEntries(population: Population) {
+function holderEntries(population: PopulationFiltered) {
     const { samplesCount, samplesTotal } = population;
     const entries: HeapSnapshotHolderEntry[] = new Array(samplesCount.length);
 
