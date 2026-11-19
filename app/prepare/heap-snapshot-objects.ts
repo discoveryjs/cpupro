@@ -1,3 +1,5 @@
+import type { HeapSnapshotTable } from './formats/heap-snapshot.js';
+import type { HeapSnapshotHolder } from './heap-snapshot-holders.js';
 import { edgeTypeNames, nodeTypeNames, type HeapSnapshot, type HeapSnapshotClass } from './heap-snapshot.js';
 import { edgeOwner } from './heap-snapshot-graph.js';
 
@@ -10,9 +12,10 @@ export type HeapSnapshotReference = {
     to: number;
 };
 
-// An object of a snapshot: a node with its fields, and its references taken when read, the references of the object
-// (edges) and to it (retainers). PERF: Retainers of an object are found by a scan of the targets of edges, tens
-// of ms over a hundred million edges, while an index of all retainers takes hundreds of ms
+// An object of a snapshot: a node with its fields, and taken when read: its references, the references of the object
+// (edges) and to it (retainers); the function of its location, if it has one, and its holder. PERF: Retainers
+// of an object are found by a scan of the targets of edges, tens of ms over a hundred million edges, while an index
+// of all retainers takes hundreds of ms
 export type HeapSnapshotObject = {
     snapshot: HeapSnapshot;
     index: number;
@@ -23,36 +26,42 @@ export type HeapSnapshotObject = {
     class: HeapSnapshotClass;
     readonly edges: HeapSnapshotReference[];
     readonly retainers: HeapSnapshotReference[];
+    readonly location: HeapSnapshotHolder | null;
+    readonly holder: HeapSnapshotHolder;
 };
 
-// The objects of a snapshot by the indices of their nodes, an object is made when it's read and kept while
-// something holds it. The list has the length of the nodes and no other keys, so it isn't enumerated
+// The objects of a snapshot by the indices of their nodes
 export function createObjectList(snapshot: HeapSnapshot): readonly HeapSnapshotObject[] {
-    const refs = new Map<number, WeakRef<HeapSnapshotObject>>();
-    const nodeCount = snapshot.nodes.length;
-    const getObject = (index: number) => {
-        let object = refs.get(index)?.deref();
+    return createLazyList(snapshot.nodes.length, index => createObject(snapshot, index));
+}
 
-        if (object === undefined) {
-            object = createObject(snapshot, index);
-            refs.set(index, new WeakRef(object));
+// A list whose items are made when read and kept while something holds them. The list has its length and no other
+// keys, so it isn't enumerated
+export function createLazyList<T extends object>(length: number, create: (index: number) => T): readonly T[] {
+    const refs = new Map<number, WeakRef<T>>();
+    const getItem = (index: number) => {
+        let item = refs.get(index)?.deref();
+
+        if (item === undefined) {
+            item = create(index);
+            refs.set(index, new WeakRef(item));
         }
 
-        return object;
+        return item;
     };
 
     return new Proxy([], {
         get(target, key) {
             if (key === 'length') {
-                return nodeCount;
+                return length;
             }
 
             const index = typeof key === 'string'
                 ? Number(key)
                 : NaN;
 
-            if (Number.isInteger(index) && index >= 0 && index < nodeCount) {
-                return getObject(index);
+            if (Number.isInteger(index) && index >= 0 && index < length) {
+                return getItem(index);
             }
 
             return Reflect.get(target, key);
@@ -98,10 +107,29 @@ function createObject(snapshot: HeapSnapshot, index: number): HeapSnapshotObject
         retainers: {
             enumerable: true,
             get: () => retainers ??= objectRetainers(snapshot, index)
+        },
+        location: {
+            enumerable: true,
+            get: () => objectLocation(snapshot, index)
+        },
+        holder: {
+            enumerable: true,
+            get: () => snapshot.holders[snapshot.nodeHolders[index]]
         }
     });
 
     return object;
+}
+
+// The function of an object's location, found by a scan of the objects of locations
+function objectLocation(snapshot: HeapSnapshot, index: number) {
+    const locations = snapshot.sections.locations as HeapSnapshotTable | undefined;
+    const objectOffsets = locations?.columns.object_index as Uint32Array | undefined;
+    const location = objectOffsets?.indexOf(index * snapshot.snapshot.meta.node_fields.length) ?? -1;
+
+    return location !== -1
+        ? snapshot.holders[snapshot.locationHolders[location]]
+        : null;
 }
 
 // The edges of an object in their order

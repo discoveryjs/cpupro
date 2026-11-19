@@ -6,12 +6,14 @@ import {
     computeDominatorTree,
     computeFirstEdges,
     computeRetainers,
-    edgeOwner
+    edgeOwner,
+    inheritHolders
 } from './heap-snapshot-graph.js';
 import { sequence } from '../../test/helpers/values.js';
 
 const WEAK = 6;
 const STRONG = 2;
+const UNHELD = 0;
 
 // A graph by the targets of every node's edges, each edge strong unless listed as weak by [source, target]
 function createGraph(targets: number[][], weak: [number, number][] = []) {
@@ -119,7 +121,8 @@ test('the dominator tree takes strong edges, nodes out of reach retain themselve
 });
 
 // Random graphs, half of them starting with a chain of nodes with a single strong successor each, as the root
-// of a snapshot often does, which bounds the semidominators of the nodes after it
+// of a snapshot often does, which bounds the semidominators of the nodes after it. Holders of nodes come with
+// the dominators, or are inherited by given dominators
 test('the dominator tree of random graphs is the one by definition', () => {
     const random = sequence(7);
 
@@ -159,10 +162,39 @@ test('the dominator tree of random graphs is the one by definition', () => {
 
         const { firstEdges, toNodes, edgeTypes } = createGraph(targets, weak);
         const selfSizes = targets.map(() => 1 + random(100));
-        const { dominators, retainedSizes } = computeDominatorTree(firstEdges, toNodes, edgeTypes, WEAK, selfSizes);
+        // the root and a third of other nodes are held by themselves, the others by their dominators
+        const ownHolders = targets.map((_, node) => node === 0 || random(3) === 0
+            ? node + 1
+            : UNHELD
+        );
+        const holders = new Uint32Array(ownHolders);
+        const { dominators, retainedSizes } = computeDominatorTree(
+            firstEdges,
+            toNodes,
+            edgeTypes,
+            WEAK,
+            selfSizes,
+            holders,
+            UNHELD
+        );
         const expected = dominatorsByDefinition(targets, edgeTypes, firstEdges);
+        const inherited = new Uint32Array(ownHolders);
 
         assert.deepEqual(Array.from(dominators), expected, `graph ${graph}`);
+
+        // a node's holder is the holder of its nearest held dominator, itself included
+        for (let i = 0; i < nodeCount; i++) {
+            let holder = i;
+
+            while (ownHolders[holder] === UNHELD && expected[holder] !== NO_NODE) {
+                holder = expected[holder];
+            }
+
+            assert.equal(holders[i], ownHolders[holder], `graph ${graph}, holder of node ${i}`);
+        }
+
+        inheritHolders(dominators, inherited, UNHELD);
+        assert.deepEqual(inherited, holders, `graph ${graph}, holders by given dominators`);
 
         // a node's retained size is the self sizes of the nodes it dominates, itself included
         for (let i = 0; i < nodeCount; i++) {

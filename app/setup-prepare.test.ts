@@ -378,3 +378,62 @@ test('a heap snapshot decoded with columns and an array of strings', async () =>
     assert.equal(heapSnapshot.strings.get(3), 'text');
     assert.equal(heapSnapshot.strings.values, strings);
 });
+
+// A root holding an object of a script constructor, which holds a string, and holding the script, its URL and
+// an array: the object is held by its constructor, the string by the object, the others by the root. Objects
+// of no self size (the root) are of no count, as events of no value
+const locatedHeapSnapshotText = JSON.stringify({
+    snapshot: {
+        meta: {
+            node_fields: ['type', 'name', 'id', 'self_size', 'edge_count', 'detachedness'],
+            node_types: [['hidden', 'array', 'string', 'object', 'code', 'closure', 'regexp', 'number', 'native', 'synthetic'], 'string', 'number', 'number', 'number', 'number'],
+            edge_fields: ['type', 'name_or_index', 'to_node'],
+            edge_types: [['context', 'element', 'property', 'internal', 'hidden', 'shortcut', 'weak'], 'string_or_number', 'node'],
+            location_fields: ['object_index', 'script_id', 'script_object_index', 'line', 'column']
+        },
+        node_count: 6,
+        edge_count: 5,
+        trace_function_count: 0
+    },
+    nodes: [
+        9, 1, 1, 0, 3, 0,
+        3, 2, 3, 32, 1, 0,
+        2, 3, 5, 24, 0, 0,
+        4, 6, 7, 10, 1, 0,
+        2, 5, 9, 40, 0, 0,
+        1, 1, 11, 16, 0, 0
+    ],
+    edges: [2, 2, 6, 4, 0, 18, 1, 0, 30, 1, 0, 12, 3, 4, 24],
+    locations: [6, 7, 18, 2, 10],
+    strings: ['<dummy>', '', 'Foo', 'text', 'name', 'https://example.com/app.js', 'system / Script']
+});
+
+test('objects of a heap snapshot by their holders', async () => {
+    const heapSnapshot = (await prepareData(await decodeHeapSnapshot(bytesOf(locatedHeapSnapshotText)))).heapSnapshots[0];
+    const { objects, breakdown } = heapSnapshot;
+    const location = objects[1].location!;
+
+    assert.deepEqual(
+        { name: location.name, url: location.module.script!.url, line: location.line, column: location.column },
+        { name: 'Foo', url: 'https://example.com/app.js', line: 2, column: 10 }
+    );
+    assert.equal(objects[1].holder, location);
+    assert.equal(objects[2].location, null);
+    assert.equal(objects[2].holder, location);
+    assert.deepEqual([0, 3, 4, 5].map(index => objects[index].holder.name), ['(root)', '(root)', '(root)', '(root)']);
+    assert.deepEqual(breakdown.holders.filter(entry => entry.samples > 0).map(({ index, samples, selfValue }) => ({
+        name: heapSnapshot.holders[index].name,
+        samples,
+        selfValue
+    })), [
+        { name: '(root)', samples: 3, selfValue: 66 },
+        { name: 'Foo', samples: 2, selfValue: 56 }
+    ]);
+    assert.deepEqual(
+        (breakdown.modules as { dict: { all: { entries: { entry: { script: { url: string } | null }; selfValue: number }[] } } })
+            .dict.all.entries
+            .filter(entry => entry.entry.script !== null)
+            .map(entry => [entry.entry.script!.url, entry.selfValue]),
+        [['https://example.com/app.js', 56]]
+    );
+});

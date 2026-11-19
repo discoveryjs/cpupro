@@ -68,13 +68,17 @@ export function edgeOwner(firstEdges: Uint32Array, edge: number) {
 // PERF: The passes are bound by random access over the edges, WASM doesn't take less time. The depth-first pass
 // gives every edge its target's index and counts the predecessors after a node, so predecessors take one more pass,
 // in turn over nodes and edges; semi-NCA stops at the lowest semidominator a node may have, which most nodes of
-// a heap reach early. Over tens of millions of nodes it takes 1.5 s rather than 2.5 s
+// a heap reach early. Over tens of millions of nodes it takes 1.5 s rather than 2.5 s.
+// Holders, when given, are values per node that a node takes from its immediate dominator when it has none (its value
+// is `unheld`), in the same pass over the order that places dominators: the dominator's value is final by then
 export function computeDominatorTree(
     firstEdges: Uint32Array,
     toNodes: Uint32Array,
     edgeTypes: Uint8Array,
     weakType: number,
-    selfSizes: ArrayLike<number>
+    selfSizes: ArrayLike<number>,
+    holders: Uint32Array | null = null,
+    unheld = 0
 ) {
     const nodeCount = firstEdges.length - 1;
     const strong = { firstEdges, toNodes, edgeTypes, weakType };
@@ -106,8 +110,16 @@ export function computeDominatorTree(
 
         retainedSizes[node] = orderedRetainedSizes[i];
 
-        if (i > 0) {
-            dominators[node] = vertices[orderedDominators[i]];
+        if (i === 0) {
+            continue;
+        }
+
+        const dominator = vertices[orderedDominators[i]];
+
+        dominators[node] = dominator;
+
+        if (holders !== null && holders[node] === unheld) {
+            holders[node] = holders[dominator];
         }
     }
 
@@ -115,6 +127,28 @@ export function computeDominatorTree(
         dominators,
         retainedSizes
     };
+}
+
+// Holders given with a dominator tree: a node without a value (`unheld`) takes the value of its nearest dominator
+// with one. A path of dominators up to a held node takes its value at once
+export function inheritHolders(dominators: Uint32Array, holders: Uint32Array, unheld: number) {
+    const path = new Uint32Array(dominators.length);
+
+    for (let i = 0; i < dominators.length; i++) {
+        let length = 0;
+        let node = i;
+
+        while (holders[node] === unheld && dominators[node] !== NO_NODE) {
+            path[length++] = node;
+            node = dominators[node];
+        }
+
+        const holder = holders[node];
+
+        while (length > 0) {
+            holders[path[--length]] = holder;
+        }
+    }
 }
 
 // The number of strong edges on a shortest path from the root to every node, NO_NODE out of reach

@@ -1,14 +1,27 @@
 import type { HeapSnapshotStringTable } from './formats/heap-snapshot-strings.js';
 import type { HeapSnapshotTable, UniformHeapSnapshot, V8HeapSnapshot } from './formats/heap-snapshot.js';
 import type { CpuProThread } from './types.js';
+import type { Dictionary } from './dictionary.js';
+import type { WorkHandler } from './misc/work.js';
 import { exposeGetters } from './computations/misc.js';
+import { createSampledTreeSet, type SampledTreeSet } from './computations/sampled-tree-set.js';
 import {
     computeDistances,
     computeDominatorTree,
     computeFirstEdges,
-    computeRetainers
+    computeRetainers,
+    inheritHolders
 } from './heap-snapshot-graph.js';
-import { classObjects, createObjectList, type HeapSnapshotObject } from './heap-snapshot-objects.js';
+import {
+    UNKNOWN_HOLDER,
+    createHolder,
+    createHolderBreakdown,
+    createNodeHolders,
+    resolveHolderLocations,
+    type HeapSnapshotHolder,
+    type HeapSnapshotHolderTree
+} from './heap-snapshot-holders.js';
+import { classObjects, createLazyList, createObjectList, type HeapSnapshotObject } from './heap-snapshot-objects.js';
 
 // The nodes of a type: their number and the sum of their self sizes
 export type HeapSnapshotNodeType = {
@@ -32,8 +45,20 @@ export type HeapSnapshotClass = {
 // fields of the snapshot's meta, the strings they name, the other sections of the snapshot, and the classes of nodes.
 // The graph of the nodes (first edges, retainers, the dominator tree and retained sizes, distances from the root)
 // is computed when read and kept with the snapshot. PERF: The graph takes seconds over tens of millions of nodes,
-// while the classes, which the views of a snapshot start with, take tens of ms
+// while the classes, which the views of a snapshot start with, take tens of ms.
+// The functions of the snapshot's locations are the holders of objects, in modules of the session's dictionary;
+// the holder of every object comes with the dominator tree, and the breakdown of objects by holders when read
 export class HeapSnapshot {
+    static async create(data: UniformHeapSnapshot, thread: CpuProThread, dictionary: Dictionary, work: WorkHandler) {
+        const heapSnapshot = await work('create heap snapshot', () =>
+            new HeapSnapshot(data, thread, dictionary)
+        );
+
+        heapSnapshot.holderTrees = await createSampledTreeSet(dictionary, heapSnapshot.holderTree, work);
+
+        return heapSnapshot;
+    }
+
     thread: CpuProThread;
     snapshot: V8HeapSnapshot['snapshot'];
     nodes: HeapSnapshotTable;
@@ -45,13 +70,19 @@ export class HeapSnapshot {
     objects: readonly HeapSnapshotObject[]; // by the indices of nodes, made when read
     nodeTypes: HeapSnapshotNodeType[];
     selfSize: number;
+    locationHolders: Uint32Array; // per location of the snapshot: the holder of its object
+    holderLocations: Uint32Array; // per function holder: its first location
+    holders: readonly HeapSnapshotHolder[]; // by their indices, made when read
+    holderTree: HeapSnapshotHolderTree;
+    holderTrees: SampledTreeSet | null = null;
 
     #firstEdges: Uint32Array | null = null;
     #retainers: ReturnType<typeof computeRetainers> | null = null;
-    #dominatorTree: { dominators: Uint32Array; retainedSizes: Float64Array } | null = null;
+    #dominatorTree: { dominators: Uint32Array; retainedSizes: Float64Array; holders: Uint32Array } | null = null;
     #distances: Uint32Array | null = null;
+    #breakdown: ReturnType<typeof createHolderBreakdown> | null = null;
 
-    constructor(data: UniformHeapSnapshot, thread: CpuProThread) {
+    private constructor(data: UniformHeapSnapshot, thread: CpuProThread, dictionary: Dictionary) {
         const { snapshot, nodes, edges, strings, sections } = data;
         const { classes, nodeClasses } = classifyNodes(snapshot, nodes, strings);
         const nodeTypes = summarizeNodeTypes(snapshot, classes);
@@ -73,6 +104,13 @@ export class HeapSnapshot {
         this.selfSize = selfSize;
         this.objects = createObjectList(this);
 
+        const { locationHolders, holderLocations, tree } = resolveHolderLocations(this, dictionary);
+
+        this.locationHolders = locationHolders;
+        this.holderLocations = holderLocations;
+        this.holderTree = tree;
+        this.holders = createLazyList(tree.sourceIdToNode.length, index => createHolder(this, index));
+
         for (let i = 0; i < classes.length; i++) {
             defineClassObjects(this, classes[i]);
         }
@@ -82,7 +120,9 @@ export class HeapSnapshot {
             'retainers',
             'dominators',
             'retainedSizes',
-            'distances'
+            'nodeHolders',
+            'distances',
+            'breakdown'
         ]);
     }
 
@@ -114,6 +154,21 @@ export class HeapSnapshot {
         return this.#getDominatorTree().retainedSizes;
     }
 
+    // Per node: the index of its holder
+    get nodeHolders(): Uint32Array {
+        return this.#getDominatorTree().holders;
+    }
+
+    // The objects by their holders: a population of objects and its breakdown by holders and their modules, packages,
+    // categories and owners
+    get breakdown() {
+        if (this.#breakdown === null) {
+            this.#breakdown = createHolderBreakdown(this, this.holderTrees!);
+        }
+
+        return this.#breakdown;
+    }
+
     // Per node: the number of strong edges on a shortest path from the root, NO_NODE out of reach
     get distances(): Uint32Array {
         if (this.#distances === null) {
@@ -134,22 +189,35 @@ export class HeapSnapshot {
         const { dominator, retained_size: retainedSize } = this.nodes.columns;
 
         if (this.#dominatorTree === null && dominator !== undefined && retainedSize !== undefined) {
+            const holders = createNodeHolders(this);
+
+            inheritHolders(dominator as Uint32Array, holders, UNKNOWN_HOLDER);
             this.#dominatorTree = {
                 dominators: dominator as Uint32Array,
                 retainedSizes: retainedSize instanceof Float64Array
                     ? retainedSize
-                    : Float64Array.from(retainedSize)
+                    : Float64Array.from(retainedSize),
+                holders
             };
         }
 
         if (this.#dominatorTree === null) {
-            this.#dominatorTree = computeDominatorTree(
+            const holders = createNodeHolders(this);
+            const { dominators, retainedSizes } = computeDominatorTree(
                 this.firstEdges,
                 this.edges.columns.to_node as Uint32Array,
                 this.edges.columns.type as Uint8Array,
                 this.#weakEdgeType(),
-                this.nodes.columns.self_size
+                this.nodes.columns.self_size,
+                holders,
+                UNKNOWN_HOLDER
             );
+
+            this.#dominatorTree = {
+                dominators,
+                retainedSizes,
+                holders
+            };
         }
 
         return this.#dominatorTree;

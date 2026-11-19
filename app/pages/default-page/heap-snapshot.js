@@ -17,6 +17,40 @@ const classObjects = {
     ]
 };
 
+// The location of a function in its module, the root or the unknown holder has none
+export const heapHolderLocation = [
+    { view: 'module-badge', when: 'line >= 0', data: 'module' },
+    { view: 'text', when: 'line >= 0', data: '`:${line + 1}:${column + 1}`' }
+];
+
+const metricCols = [
+    { header: 'Objects', align: 'right', sorting: 'samples desc', content: 'text-numeric:samples' },
+    { header: 'Self size', align: 'right', sorting: 'selfValue desc', content: 'text:selfValue.bytes()' }
+];
+
+// The objects by the modules or packages of their holders, the largest first
+const dimensionTable = (header, dimension, badge) => ({
+    view: 'table',
+    data: `breakdown.${dimension}.dict.all.entries.[samples].sort(selfValue desc)`,
+    limit: 15,
+    cols: [
+        { header, className: 'main', content: `${badge}:entry` },
+        ...metricCols
+    ]
+});
+
+// The objects by their holders, the largest first; a row makes the holder it shows
+const holdersTable = {
+    view: 'table',
+    data: 'breakdown.holders.[samples].sort(selfValue desc)',
+    limit: 15,
+    cols: [
+        { header: 'Function', content: 'text:#.heapSnapshot.holders[index].name' },
+        { header: 'Location', content: { view: 'context', data: '#.heapSnapshot.holders[index]', content: heapHolderLocation } },
+        ...metricCols
+    ]
+};
+
 export const heapSnapshotSummary = {
     view: 'context',
     context: '{ ...#, heapSnapshot: $ }',
@@ -57,6 +91,15 @@ export const heapSnapshotSummary = {
                 { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
                 { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' }
             ]
+        },
+        'h2:"Holders"',
+        'md:"The function an object\'s memory is attributed to: the function of its location (a closure\'s function, the constructor of an object), else the holder of the object that alone keeps it. Memory the roots keep without a located object is held by `(root)`."',
+        dimensionTable('Package', 'packages', 'package-badge'),
+        dimensionTable('Module', 'modules', 'module-badge'),
+        {
+            view: 'expand',
+            header: 'text:"Functions"',
+            content: holdersTable
         },
         'h2:"Types"',
         {

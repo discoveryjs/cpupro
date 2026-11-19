@@ -1,4 +1,4 @@
-import { heapObjectLink } from './default-page/heap-snapshot.js';
+import { heapHolderLocation, heapObjectLink } from './default-page/heap-snapshot.js';
 
 // The objects a reference is from or to, by a reference record's field
 const referenceCols = field => [
@@ -29,6 +29,8 @@ const pageContent = [
         view: 'page-indicators',
         content: [
             { title: 'Class', content: 'text:class.name' },
+            { title: 'Location', when: 'location', data: 'location', content: ['text:name', ...heapHolderLocation] },
+            { title: 'Holder', data: 'holder', content: ['text:name', ...heapHolderLocation] },
             { title: 'Self size', content: 'text:selfSize.bytes()' },
             { title: 'Retained size', content: 'text:snapshot.retainedSizes[index].bytes()' },
             { title: 'References', value: '=edges.size()' },

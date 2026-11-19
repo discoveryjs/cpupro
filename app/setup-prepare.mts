@@ -181,8 +181,11 @@ export default (async function(input: unknown, { rejectData, markers, setWorkTit
         // process session heap snapshots if any
         for (let i = 0; i < sessionHeapSnapshots.length; i++) {
             const { thread, heapSnapshot: heapSnapshotData } = sessionHeapSnapshots[i];
-            const heapSnapshot = await runSessionTask('create heap snapshot', () =>
-                new HeapSnapshot(heapSnapshotData, thread)
+            const heapSnapshot = await HeapSnapshot.create(
+                heapSnapshotData,
+                thread,
+                dict,
+                runSessionTask
             );
 
             // Retained sizes are what a snapshot is opened for, when it's the main data of the session rather than
