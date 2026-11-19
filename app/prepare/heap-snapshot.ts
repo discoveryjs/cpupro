@@ -12,8 +12,11 @@ import {
     computeFirstEdges,
     computeRetainers,
     inheritValues,
+    KeyPaths,
+    NO_PATH,
     type InheritedValues
 } from './heap-snapshot-graph.js';
+import { classRetainingPaths, createClassTree, type HeapSnapshotClassTree } from './heap-snapshot-class-tree.js';
 import {
     UNKNOWN_HOLDER,
     createHolder,
@@ -41,7 +44,7 @@ export type HeapSnapshotNodeType = {
 };
 
 // The nodes of a class: objects and natives of a constructor name, nodes of another type by their type. The indices
-// of its nodes are found when read and kept while something holds them
+// of its nodes are found when read and kept while something holds them, as the retaining paths of its objects
 export type HeapSnapshotClass = {
     index: number;
     name: string;
@@ -49,6 +52,7 @@ export type HeapSnapshotClass = {
     count: number;
     selfSize: number;
     readonly objects: Uint32Array;
+    readonly retainingPaths: ReturnType<typeof classRetainingPaths>;
 };
 
 // A snapshot of the heap of a thread: its nodes (objects of the heap) and edges (references between them) by the
@@ -94,7 +98,15 @@ export class HeapSnapshot {
 
     #firstEdges: Uint32Array | null = null;
     #retainers: ReturnType<typeof computeRetainers> | null = null;
-    #dominatorTree: { dominators: Uint32Array; retainedSizes: Float64Array; holders: Uint32Array; groups: Uint8Array } | null = null;
+    #dominatorTree: {
+        dominators: Uint32Array;
+        retainedSizes: Float64Array;
+        holders: Uint32Array;
+        groups: Uint8Array;
+        paths: KeyPaths;
+        nodePaths: Uint32Array;
+    } | null = null;
+    #classTree: HeapSnapshotClassTree | null = null;
     #distances: Uint32Array | null = null;
     #breakdown: ReturnType<typeof createHolderBreakdown> | null = null;
     #groups: {
@@ -154,7 +166,9 @@ export class HeapSnapshot {
             'duplicateStrings',
             'detached',
             'shapes',
-            'nodeGroups'
+            'nodeGroups',
+            'nodePaths',
+            'classTree'
         ]);
     }
 
@@ -219,6 +233,22 @@ export class HeapSnapshot {
         return this.#groups.shapes ??= objectShapes(this, 500);
     }
 
+    // Per node: its path of classes in the dominator tree, see KeyPaths; NO_PATH out of reach
+    get nodePaths(): Uint32Array {
+        return this.#getDominatorTree().nodePaths;
+    }
+
+    // The dominator tree aggregated by classes, see heap-snapshot-class-tree
+    get classTree(): HeapSnapshotClassTree {
+        if (this.#classTree === null) {
+            const { paths, nodePaths } = this.#getDominatorTree();
+
+            this.#classTree = createClassTree(this, paths, nodePaths);
+        }
+
+        return this.#classTree;
+    }
+
     // Per node: its groups as bits, see heap-snapshot-groups
     get nodeGroups(): Uint8Array {
         return this.#getDominatorTree().groups;
@@ -253,7 +283,9 @@ export class HeapSnapshot {
                     ? retainedSize
                     : Float64Array.from(retainedSize),
                 holders: inherited.holders,
-                groups: inherited.groups
+                groups: inherited.groups,
+                paths: inherited.paths,
+                nodePaths: inherited.nodePaths
             };
         }
 
@@ -272,20 +304,27 @@ export class HeapSnapshot {
                 dominators,
                 retainedSizes,
                 holders: inherited.holders,
-                groups: inherited.groups
+                groups: inherited.groups,
+                paths: inherited.paths,
+                nodePaths: inherited.nodePaths
             };
         }
 
         return this.#dominatorTree;
     }
 
-    // Holders and groups of nodes before a node takes those of its dominator
+    // Holders, groups and paths of nodes before a node takes those of its dominator
     #inheritedValues(): InheritedValues {
+        const { nodeClasses } = this;
+
         return {
             holders: createNodeHolders(this),
             unheld: UNKNOWN_HOLDER,
             groups: createNodeGroups(this),
-            inheritedGroup: DETACHED_TREE_GROUP
+            inheritedGroup: DETACHED_TREE_GROUP,
+            keys: nodeClasses,
+            paths: new KeyPaths(nodeClasses.length > 0 ? nodeClasses[0] : 0),
+            nodePaths: new Uint32Array(nodeClasses.length).fill(NO_PATH)
         };
     }
 
@@ -296,6 +335,21 @@ export class HeapSnapshot {
 
 function defineClassObjects(snapshot: HeapSnapshot, nodeClass: HeapSnapshotClass) {
     let objects: WeakRef<Uint32Array> | null = null;
+    let retainingPaths: WeakRef<ReturnType<typeof classRetainingPaths>> | null = null;
+
+    Object.defineProperty(nodeClass, 'retainingPaths', {
+        enumerable: true,
+        get() {
+            let value = retainingPaths?.deref();
+
+            if (value === undefined) {
+                value = classRetainingPaths(snapshot.classTree, nodeClass.index);
+                retainingPaths = new WeakRef(value);
+            }
+
+            return value;
+        }
+    });
 
     Object.defineProperty(nodeClass, 'objects', {
         enumerable: true,
@@ -351,7 +405,7 @@ function classifyNodes(snapshot: V8HeapSnapshot['snapshot'], nodes: HeapSnapshot
 
     const counts = new Uint32Array(classCount);
     const sizes = new Float64Array(classCount);
-    const classes: Omit<HeapSnapshotClass, 'objects'>[] = [];
+    const classes: Omit<HeapSnapshotClass, 'objects' | 'retainingPaths'>[] = [];
 
     for (let i = 0; i < nodes.length; i++) {
         const nodeClass = nodeClasses[i];

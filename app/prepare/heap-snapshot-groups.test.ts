@@ -89,3 +89,41 @@ test('groups of heap snapshot objects filter the holder breakdown', async () => 
     groupFilter.allowAll();
     assert.equal(selfSize(), 223);
 });
+
+// The dominator tree by classes: Foo dominates Bar, Bar's string and the shape; the root the other string and the div,
+// which dominates its text node. The strings are of two paths, the class takes both
+test('the dominator tree of a heap snapshot aggregated by classes, and the retaining paths of a class', async () => {
+    const snapshot = await createSnapshot();
+    const { tree, metrics, classMetrics } = snapshot.classTree;
+    const pathOf = (index: number): string => index === 0
+        ? tree.dictionary[tree.nodes[0]].name
+        : pathOf(tree.parent[index]) + ' / ' + tree.dictionary[tree.nodes[index]].name;
+    const paths = (subject: { tree: typeof tree; metrics: typeof metrics }) => Array.from(subject.tree.nodes, (_, index) => {
+        const { samples, selfValue, totalValue } = subject.metrics.getMetrics(index);
+        const path = subject.tree === tree
+            ? pathOf(index)
+            : subject.tree.dictionary[subject.tree.nodes[index]].name;
+
+        return [path, samples, selfValue, totalValue];
+    });
+    const stringClass = snapshot.classes.find(nodeClass => nodeClass.name === '(string)')!;
+
+    assert.deepEqual(paths(snapshot.classTree), [
+        ['(synthetic)', 1, 0, 223],
+        ['(synthetic) / Foo', 1, 10, 138],
+        ['(synthetic) / Foo / Bar', 1, 100, 120],
+        ['(synthetic) / Foo / Bar / (string)', 1, 20, 20],
+        ['(synthetic) / Foo / (hidden)', 1, 8, 8],
+        ['(synthetic) / (string)', 1, 30, 30],
+        ['(synthetic) / HTMLDivElement', 1, 50, 55],
+        ['(synthetic) / HTMLDivElement / Text', 1, 5, 5]
+    ]);
+    assert.equal(classMetrics.totalValues[stringClass.index], 50);
+    assert.deepEqual(paths(stringClass.retainingPaths), [
+        ['(string)', 2, 50, 50],
+        ['Bar', 1, 20, 20],
+        ['Foo', 1, 20, 20],
+        ['(synthetic)', 1, 20, 20],
+        ['(synthetic)', 1, 30, 30]
+    ]);
+});

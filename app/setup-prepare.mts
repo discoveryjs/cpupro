@@ -197,6 +197,7 @@ export default (async function(input: unknown, { rejectData, markers, setWorkTit
             // at load rather than by whichever view is opened first
             await runSessionTask('compute retained sizes', () => heapSnapshot.retainedSizes);
             await runSessionTask('break down objects by holders', () => heapSnapshot.breakdown);
+            await runSessionTask('aggregate dominators by classes', () => heapSnapshot.classTree);
 
             thread.heapSnapshots.push(heapSnapshot);
             session.heapSnapshots.push(heapSnapshot);

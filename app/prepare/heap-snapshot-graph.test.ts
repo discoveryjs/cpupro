@@ -7,7 +7,9 @@ import {
     computeFirstEdges,
     computeRetainers,
     edgeOwner,
-    inheritValues
+    inheritValues,
+    KeyPaths,
+    NO_PATH
 } from './heap-snapshot-graph.js';
 import { sequence } from '../../test/helpers/values.js';
 
@@ -169,12 +171,31 @@ test('the dominator tree of random graphs is the one by definition', () => {
             : UNHELD
         );
         const ownGroups = targets.map(() => (random(5) === 0 ? 1 : 0) | (random(5) === 0 ? 2 : 0));
+        // keys of nodes of three values, so chains of a key are common
+        const keys = targets.map(() => random(3));
         const inheritedValues = () => ({
             holders: new Uint32Array(ownHolders),
             unheld: UNHELD,
             groups: new Uint8Array(ownGroups),
-            inheritedGroup: 1
+            inheritedGroup: 1,
+            keys,
+            paths: new KeyPaths(keys[0]),
+            nodePaths: new Uint32Array(nodeCount).fill(NO_PATH)
         });
+        // a path as its keys from the root
+        const pathKeys = (values: ReturnType<typeof inheritedValues>, node: number) => {
+            const result: number[] = [];
+
+            if (values.nodePaths[node] === NO_PATH) {
+                return null;
+            }
+
+            for (let path = values.nodePaths[node]; path !== 0; path = values.paths.parents[path]) {
+                result.unshift(values.paths.keys[path]);
+            }
+
+            return [values.paths.keys[0], ...result];
+        };
         const inherited = inheritedValues();
         const { dominators, retainedSizes } = computeDominatorTree(
             firstEdges,
@@ -190,10 +211,24 @@ test('the dominator tree of random graphs is the one by definition', () => {
         assert.deepEqual(Array.from(dominators), expected, `graph ${graph}`);
 
         // a node's holder is the holder of its nearest held dominator, itself included; it's of the inherited group
-        // when a dominator is, and keeps the other group of its own
+        // when a dominator is, and keeps the other group of its own; its path is the keys of its dominators and its
+        // own, a key repeated in a row once
         for (let i = 0; i < nodeCount; i++) {
             let holder = i;
             let group = ownGroups[i];
+            const path: number[] = [];
+
+            for (let node = i; node !== NO_NODE; node = expected[node]) {
+                if (path[0] !== keys[node]) {
+                    path.unshift(keys[node]);
+                }
+            }
+
+            assert.deepEqual(
+                pathKeys(inherited, i),
+                i === 0 || expected[i] !== NO_NODE ? path : null,
+                `graph ${graph}, path of node ${i}`
+            );
 
             while (ownHolders[holder] === UNHELD && expected[holder] !== NO_NODE) {
                 holder = expected[holder];
@@ -208,7 +243,12 @@ test('the dominator tree of random graphs is the one by definition', () => {
         }
 
         inheritValues(dominators, byGivenDominators);
-        assert.deepEqual(byGivenDominators, inherited, `graph ${graph}, values by given dominators`);
+        assert.deepEqual(byGivenDominators.holders, inherited.holders, `graph ${graph}, holders by given dominators`);
+        assert.deepEqual(byGivenDominators.groups, inherited.groups, `graph ${graph}, groups by given dominators`);
+
+        for (let i = 0; i < nodeCount; i++) {
+            assert.deepEqual(pathKeys(byGivenDominators, i), pathKeys(inherited, i), `graph ${graph}, path of node ${i} by given dominators`);
+        }
 
         // a node's retained size is the self sizes of the nodes it dominates, itself included
         for (let i = 0; i < nodeCount; i++) {

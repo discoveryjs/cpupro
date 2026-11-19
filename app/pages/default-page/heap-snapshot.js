@@ -19,6 +19,40 @@ const classObjects = {
     ]
 };
 
+// The tree of classes under the root by tree metrics (#.classPaths): a node's class, the number of its objects, their
+// self sizes and retained sizes, children by retained size
+const classPathsTree = expanded => ({
+    view: 'tree',
+    expanded,
+    limitLines: 15,
+    data: '#.classPaths.select("children", 0).sort(totalValue desc)',
+    children: '#.classPaths.select("children", node.nodeIndex).sort(totalValue desc)',
+    item: {
+        view: 'block',
+        className: 'heap-class-path',
+        content: [
+            'text:node.value.name',
+            'html:" &middot; "',
+            'text-numeric:#.classPaths.samplesCount[node.nodeIndex]',
+            'text:" objects, "',
+            'text:selfValue.bytes()',
+            'text:" self, "',
+            'text:totalValue.bytes()',
+            'text:" retained"'
+        ]
+    }
+});
+
+// The paths of classes to the objects of a class in the dominator tree, up to the root
+const classRetainingPaths = {
+    view: 'context',
+    context: '{ ...#, classPaths: retainingPaths.metrics }',
+    content: [
+        'md:"Paths of classes from the root to the objects of the class in the dominator tree: a path keeps the objects alone. A chain of objects of one class is one step."',
+        classPathsTree(3)
+    ]
+};
+
 // The location of a function in its module, the root or the unknown holder has none
 export const heapHolderLocation = [
     { view: 'module-badge', when: 'line >= 0', data: 'module' },
@@ -26,7 +60,7 @@ export const heapHolderLocation = [
 ];
 
 const metricCols = [
-    { header: 'Objects', align: 'right', sorting: 'samples desc', content: 'text-numeric:samples' },
+    { header: 'Sized objects', align: 'right', sorting: 'samples desc', content: 'text-numeric:samples' },
     { header: 'Self size', align: 'right', sorting: 'selfValue desc', content: 'text:selfValue.bytes()' }
 ];
 
@@ -210,7 +244,7 @@ export const heapSnapshotHoldersExpand = kind => ({
                             view: 'text-numeric',
                             data: `
                                 holders
-                                    ? \`\${holders.sum(=> samples)} objects of \${holders.sum(=> selfValue).bytes()} held by \${holders.size()} functions \`
+                                    ? \`\${holders.sum(=> samples)} sized objects of \${holders.sum(=> selfValue).bytes()} held by \${holders.size()} functions \`
                                     : "No objects held by its functions "
                             `
                         },
@@ -271,12 +305,40 @@ export const heapSnapshotSummary = {
                     { header: 'Type', content: 'text:type' },
                     { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
                     { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' },
+                    {
+                        header: 'Retained size',
+                        align: 'right',
+                        sorting: '#.heapSnapshot.classTree.classMetrics.totalValues[index] desc',
+                        content: 'text:#.heapSnapshot.classTree.classMetrics.totalValues[index].bytes()',
+                        details: classRetainingPaths
+                    },
                     classFilterCol
                 ]
             }
         },
+        {
+            view: 'expand',
+            className: 'trigger-outside',
+            header: 'text:"Dominators by class"',
+            content: {
+                view: 'context',
+                context: '{ ...#, classPaths: classTree.metrics }',
+                content: [
+                    'md:"The dominator tree with objects aggregated by the paths of their classes: an object keeps alone the objects under it. A chain of objects of one class is one step; objects out of reach of strong references aren\'t in the tree."',
+                    {
+                        view: 'flamechart',
+                        tree: '=classTree.tree',
+                        timings: '=classTree.metrics',
+                        rootContent: ['text:root.name', 'text:" "', 'text:rootValue.bytes()'],
+                        tooltipContent: ['text:node.value.name', 'html:"<br>"', 'text:`${totalValue.bytes()} retained, ${selfValue.bytes()} self`'],
+                        detailsContent: ['text:(value or node.value).name', 'text:" "', 'text:`${totalValue.bytes()} retained, ${selfValue.bytes()} self`']
+                    },
+                    classPathsTree(2)
+                ]
+            }
+        },
         'h2:"Holders"',
-        'md:"The function an object\'s memory is attributed to: the function of its location (a closure\'s function, the constructor of an object), else the holder of the object that alone keeps it. Memory the roots keep without a located object is held by `(root)`."',
+        'md:"The function an object\'s memory is attributed to: the function of its location (a closure\'s function, the constructor of an object), else the holder of the object that alone keeps it. Memory the roots keep without a located object is held by `(root)`. Holders count objects of a size: V8 gives objects of read-only space no size, they hold no memory."',
         classFilterSummary,
         dimensionTable('Package', 'packages', 'package-badge'),
         dimensionTable('Module', 'modules', 'module-badge'),

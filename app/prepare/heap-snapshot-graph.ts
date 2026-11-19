@@ -70,14 +70,111 @@ export function edgeOwner(firstEdges: Uint32Array, edge: number) {
 // in turn over nodes and edges; semi-NCA stops at the lowest semidominator a node may have, which most nodes of
 // a heap reach early. Over tens of millions of nodes it takes 1.5 s rather than 2.5 s.
 // Inherited values, when given, a node takes from its immediate dominator in the same pass over the order that places
-// dominators, as the dominator's values are final by then: its holder when it has none (`unheld`), and the inherited
-// group of its groups (a bit), the group of the nodes a node of the group dominates
+// dominators, as the dominator's values are final by then: its holder when it has none (`unheld`), the inherited
+// group of its groups (a bit), the group of the nodes a node of the group dominates, and its path of keys (classes),
+// the path of its dominator and its own key. Nodes out of reach have no path (NO_PATH)
 export type InheritedValues = {
     holders: Uint32Array;
     unheld: number;
     groups: Uint8Array;
     inheritedGroup: number;
+    keys: ArrayLike<number>;
+    paths: KeyPaths;
+    nodePaths: Uint32Array;
 };
+
+export const NO_PATH = 0xFFFFFFFF;
+
+// Paths of keys from the root: a path is its parent path and a key, a key equal to the last key of the parent path
+// adds no path (a chain of nodes of one key is one step). Paths are numbered in the order they are found, a parent
+// before its children; the root's path is 0. PERF: Paths are found by an open addressing table rather than a Map,
+// a lookup per node over tens of millions of nodes
+export class KeyPaths {
+    parents: Uint32Array;
+    keys: Uint32Array;
+    count: number;
+    #slots: Int32Array;
+
+    constructor(rootKey: number) {
+        this.parents = new Uint32Array(1024);
+        this.keys = new Uint32Array(1024);
+        this.#slots = new Int32Array(2048).fill(-1);
+        this.parents[0] = 0;
+        this.keys[0] = rootKey;
+        this.count = 1;
+    }
+
+    child(path: number, key: number) {
+        if (this.keys[path] === key) {
+            return path;
+        }
+
+        const slots = this.#slots;
+        const mask = slots.length - 1;
+        let slot = (Math.imul(path, 0x9E3779B1) ^ Math.imul(key, 0x85EBCA77)) & mask;
+
+        while (true) {
+            const found = slots[slot];
+
+            if (found === -1) {
+                break;
+            }
+
+            if (this.parents[found] === path && this.keys[found] === key) {
+                return found;
+            }
+
+            slot = (slot + 1) & mask;
+        }
+
+        return this.#add(path, key, slot);
+    }
+
+    #add(path: number, key: number, slot: number) {
+        const child = this.count++;
+
+        if (child === this.parents.length) {
+            this.parents = growUint32(this.parents);
+            this.keys = growUint32(this.keys);
+        }
+
+        this.parents[child] = path;
+        this.keys[child] = key;
+        this.#slots[slot] = child;
+
+        // the table stays at most half full
+        if (2 * this.count > this.#slots.length) {
+            this.#rehash();
+        }
+
+        return child;
+    }
+
+    #rehash() {
+        const slots = new Int32Array(2 * this.#slots.length).fill(-1);
+        const mask = slots.length - 1;
+
+        for (let i = 1; i < this.count; i++) {
+            let slot = (Math.imul(this.parents[i], 0x9E3779B1) ^ Math.imul(this.keys[i], 0x85EBCA77)) & mask;
+
+            while (slots[slot] !== -1) {
+                slot = (slot + 1) & mask;
+            }
+
+            slots[slot] = i;
+        }
+
+        this.#slots = slots;
+    }
+}
+
+function growUint32(array: Uint32Array) {
+    const grown = new Uint32Array(2 * array.length);
+
+    grown.set(array);
+
+    return grown;
+}
 
 export function computeDominatorTree(
     firstEdges: Uint32Array,
@@ -113,6 +210,13 @@ export function computeDominatorTree(
     const groups = inherited?.groups;
     const unheld = inherited?.unheld;
     const inheritedGroup = inherited?.inheritedGroup ?? 0;
+    const keys = inherited?.keys;
+    const paths = inherited?.paths;
+    const nodePaths = inherited?.nodePaths;
+
+    if (nodePaths !== undefined && reached > 0) {
+        nodePaths[vertices[0]] = 0;
+    }
 
     // nodes out of reach retain their own memory only
     for (let i = 0; i < nodeCount; i++) {
@@ -138,6 +242,7 @@ export function computeDominatorTree(
             }
 
             groups![node] |= groups![dominator] & inheritedGroup;
+            nodePaths![node] = paths!.child(nodePaths![dominator], keys![node]);
         }
     }
 
@@ -151,6 +256,38 @@ export function computeDominatorTree(
 export function inheritValues(dominators: Uint32Array, inherited: InheritedValues) {
     inheritHolders(dominators, inherited.holders, inherited.unheld);
     inheritGroup(dominators, inherited.groups, inherited.inheritedGroup);
+    inheritPaths(dominators, inherited.keys, inherited.paths, inherited.nodePaths);
+}
+
+// A node's path is the path of its dominator and its key: a path of dominators up to a node with a path takes paths
+// from it down. The root's path is 0, nodes out of reach (no dominator but the root) have no path
+function inheritPaths(dominators: Uint32Array, keys: ArrayLike<number>, paths: KeyPaths, nodePaths: Uint32Array) {
+    const path = new Uint32Array(dominators.length);
+
+    nodePaths.fill(NO_PATH);
+
+    if (nodePaths.length > 0) {
+        nodePaths[0] = 0;
+    }
+
+    for (let i = 0; i < dominators.length; i++) {
+        let length = 0;
+        let node = i;
+
+        while (nodePaths[node] === NO_PATH && dominators[node] !== NO_NODE) {
+            path[length++] = node;
+            node = dominators[node];
+        }
+
+        let parentPath = nodePaths[node];
+
+        while (length > 0 && parentPath !== NO_PATH) {
+            const child = path[--length];
+
+            parentPath = paths.child(parentPath, keys[child]);
+            nodePaths[child] = parentPath;
+        }
+    }
 }
 
 // A node without a holder (`unheld`) takes the holder of its nearest dominator with one. A path of dominators up to
