@@ -162,13 +162,12 @@ const objectGroups = [
 ];
 
 // The objects held by the functions of a dictionary entry of a kind (module, package, category, callFrame) in the heap
-// snapshots of the scope profile's session. Holders come with the dominator tree, seconds over tens of millions of
-// objects, so the section is opened on request
+// snapshots of the scope profile's session
 export const heapSnapshotHoldersExpand = kind => ({
     view: 'expand',
     when: '#.scopeProfile.thread.process.session.heapSnapshots',
     className: 'trigger-outside',
-    ...sessionExpandState('heap-snapshot-holders', false),
+    ...sessionExpandState('heap-snapshot-holders', true),
     header: 'text:"Heap snapshot objects held"',
     content: {
         view: 'list',

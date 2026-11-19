@@ -192,11 +192,11 @@ export default (async function(input: unknown, { rejectData, markers, setWorkTit
                 runSessionTask
             );
 
-            // Retained sizes are what a snapshot is opened for, when it's the main data of the session rather than
-            // a supplement of its profiles
-            if (sessionProfiles.length === 0) {
-                await runSessionTask('compute retained sizes', () => heapSnapshot.retainedSizes);
-            }
+            // Views of a snapshot and of the entries of its session (modules, packages, call frames) show retained
+            // sizes and holders, which come with the dominator tree: seconds over tens of millions of objects, paid
+            // at load rather than by whichever view is opened first
+            await runSessionTask('compute retained sizes', () => heapSnapshot.retainedSizes);
+            await runSessionTask('break down objects by holders', () => heapSnapshot.breakdown);
 
             thread.heapSnapshots.push(heapSnapshot);
             session.heapSnapshots.push(heapSnapshot);
