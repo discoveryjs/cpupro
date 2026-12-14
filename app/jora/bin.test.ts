@@ -386,7 +386,13 @@ test.each([0, 1, 7, 0xffffffff].flatMap(sinkId => sinkIdCoverage.map(row => ({ s
 
         viewport.setRanges(row.ranges);
         Object.defineProperty(viewport, 'sinkId', { value: row.sinkId });
-        viewport.samples.set([row.sinkId, 2, 3, row.sinkId]);
+        // The first and the last events are rejected: destinations are [sink, 2, 3, sink]
+        viewport.filter.set({
+            key: 'edges',
+            domain: 'event',
+            size: 4,
+            accepts: Uint8Array.of(0, 1, 1, 0)
+        });
 
         assert.deepEqual(methods.binCallsFromMask.call({ context }, mask, 8), row.expected);
         assert.deepEqual(methods.binCallsFromMask.call({ context }, treeMethods.samplesMask(metrics, category), 8), row.expected);

@@ -72,6 +72,10 @@ function sampleBinStep(total: number, n: number) {
         : realStep;
 }
 
+// Bins of the accepted events of a mask within a range of the grid. A run of consecutive events of one destination
+// spans an interval of the axis, so an accepted run adds to a bin its overlap with it: the parts of its events in it
+// PERF: Runs are read rather than events: tens of millions of allocations are about a hundred thousand runs of their
+// CPU samples, while CPU samples, a run each, cost as before
 function makeSampleBins(
     n: number,
     mask: Uint8Array,
@@ -80,66 +84,62 @@ function makeSampleBins(
     skip = 0,
     range: Range = { start: 0, end: total }
 ) {
-    const { samples, values: acceptedValues, sinkId } = viewport;
+    const { sinkId } = viewport;
+    const { starts, destinations } = viewport.destinationRuns;
     const population = viewport instanceof PopulationFiltered ? viewport.population : viewport;
-    const { values, cumulative, cumulativeEnd } = population;
+    const { cumulative, cumulativeEnd } = population;
+    const eventCount = cumulative.length;
+    const runCount = destinations.length;
     const bins = new Float64Array(n);
-    const rems = new Float64Array(n);
     const step = sampleBinStep(total, n);
-    const { first, last, offset: localStart, startCut, endCut } = sampleRange(cumulative, range.end - range.start, skip - range.start, cumulativeEnd);
-    const start = localStart + range.start;
-    const lastBin = Math.min(n - 1, Math.ceil(range.end / step) - 1);
-    const firstSampleId = samples[first];
-    const lastSampleId = samples[last];
-    let binIdx = Math.floor(start / step) | 0;
-    let end = (binIdx + 1) * step;
-    let offset = start - startCut;
-    let acc = startCut > 0 && firstSampleId !== sinkId && mask[firstSampleId] && acceptedValues[first] > 0
-        ? -startCut
-        : 0;
+    const lastBin = n - 1;
+    // The range on the axis of the events
+    const rangeStart = range.start - skip;
+    const rangeEnd = range.end - skip;
+    const position = (event: number) => event < eventCount
+        ? cumulative[event]
+        : cumulativeEnd;
+    let run = 0;
+    let runsEnd = runCount;
 
-    // PERF: Two pass implementation of binning samples into bins, with remainders applied to the next bin
-    // allow to keep the main loop simpler (without inner loops) and faster,
-    // while still keeping the same time complexity of O(n).
-    for (let i = first; i <= last; i++) {
-        const sampleId = samples[i];
-        const accept = sampleId !== sinkId && mask[sampleId] && acceptedValues[i] > 0;
-        const delta = values[i];
+    // The first run ending after the range start
+    while (run < runsEnd) {
+        const middle = (run + runsEnd) >>> 1;
 
-        offset += delta;
-
-        if (accept) {
-            acc += delta;
-        }
-
-        // if offset exceeds the end of the current bin, we need to move to the next bin
-        if (offset >= end) {
-            bins[binIdx] = acc;
-
-            if (accept) {
-                bins[binIdx] -= offset - end;
-                rems[binIdx] = offset - end;
-            }
-
-            binIdx = Math.floor(offset / step) | 0;
-            end = (binIdx + 1) * step;
-            acc = 0;
+        if (position(starts[middle + 1]) <= rangeStart) {
+            run = middle + 1;
+        } else {
+            runsEnd = middle;
         }
     }
 
-    bins[binIdx] = acc;
+    for (; run < runCount; run++) {
+        const runStart = position(starts[run]);
 
-    // apply remainders to bins
-    for (let i = 0; i <= lastBin; i++) {
-        for (let rem = rems[i], j = i + 1; rem > 0 && j <= lastBin; j++) {
-            const delta = Math.min(rem, step);
-            bins[j] += delta;
-            rem -= delta;
+        if (runStart >= rangeEnd) {
+            break;
         }
-    }
 
-    if (endCut > 0 && lastSampleId !== sinkId && mask[lastSampleId] && acceptedValues[last] > 0) {
-        bins[lastBin] -= Math.min(endCut, Math.max(0, (lastBin + 1) * step - range.end));
+        const destination = destinations[run];
+
+        if (destination === sinkId || !mask[destination]) {
+            continue;
+        }
+
+        const end = Math.min(position(starts[run + 1]), rangeEnd) + skip;
+        let start = Math.max(runStart, rangeStart) + skip;
+        let bin = Math.min(lastBin, Math.floor(start / step));
+
+        // The last bin takes the rest, positions at the end of the grid may round past it
+        while (bin < lastBin && end > (bin + 1) * step) {
+            const binEnd = (bin + 1) * step;
+
+            bins[bin] += binEnd - start;
+            start = binEnd;
+            bin++;
+        }
+
+        bins[bin] += end - start;
     }
 
     return bins;
