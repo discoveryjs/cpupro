@@ -36,8 +36,8 @@ function addAllocationKinds(line: ProfileLine) {
 }
 
 // A matrix of the memline call-stack nodes, accepting all of them
-async function createNodesMatrix(mapping: number[]) {
-    const { profile } = await createProfileFixture({ mapping });
+async function createNodesMatrix(mapping: number[], allocationSizes?: number[]) {
+    const { profile } = await createProfileFixture({ mapping, allocationSizes });
     const line = profile.memline!;
     const breakdown = findBreakdown(line, 'call-stack');
     const nodes = breakdown.callFrames!.filtered.nodes;
@@ -109,6 +109,15 @@ test('a row of each type with allocations has a cell of every lifespan and their
             'short-lived': { count: 0, sum: 0, min: 0, max: 0 }
         }
     ]);
+});
+
+test('sums of a cell beyond 2^32 bytes are exact', async () => {
+    const size = 0xffffffff;
+    const { matrix } = await createNodesMatrix([0, 4, 4], [size, size, size, size]);
+    const [objects] = matrix();
+
+    assert.deepEqual(objects.alive, { count: 2, sum: 2 * size, min: size, max: size });
+    assert.equal(objects.total.sum, 3 * size);
 });
 
 test.each([

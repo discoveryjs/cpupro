@@ -222,7 +222,7 @@ export const methods = {
         const timespanCount = valueLifespansDict.length;
         const typeCount = valueTypesDict.length;
         const counts = new Uint32Array(timespanCount * typeCount);
-        const sums = new Uint32Array(timespanCount * typeCount);
+        const sums = new Float64Array(timespanCount * typeCount); // sums of event values go beyond 2^32
         const mins = new Uint32Array(timespanCount * typeCount);
         const maxs = new Uint32Array(timespanCount * typeCount);
         // Owners of allocations select their runs, values of a dictionary and samples select events
