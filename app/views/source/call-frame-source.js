@@ -28,7 +28,7 @@ const sourceQuery = `{
             : { range, className: 'remove-formatting' }
     ) : [];
 
-    $nestedScriptCodes: #.currentProfile
+    $nestedScriptCodes: #.scope.profile
         | codesByScript[=> script = $script].callFrameCodes or $script.callFrames.({
             callFrame: $,
             codes: []
@@ -343,7 +343,7 @@ discovery.view.define('call-frame-source', {
                         {
                             view: 'badge',
                             className: 'missed-data-badge',
-                            when: '$callFrame; #.currentProfile.codesByCallFrame[=> callFrame = $callFrame].codes.[no positions]',
+                            when: '$callFrame; #.scope.profile.codesByCallFrame[=> callFrame = $callFrame].codes.[no positions]',
                             text: 'Some attributes might have inaccurate locations',
                             tooltip: {
                                 className: 'cpupro-hint-tooltip',

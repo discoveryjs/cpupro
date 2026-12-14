@@ -3,6 +3,8 @@ export default function({ textView }) {
         view: 'source',
         data: `{
             $profile: #.scope.profile;
+            $locations: #.scope.breakdown | locations or callFrames;
+            $values: (#.nonFilteredTimings ? $locations.all : $locations.filtered).dict;
             $script;
             $source: $script.source;
             $sourceSliceStart: $source.lastIndexOf('\\n', start) + 1;
@@ -11,12 +13,7 @@ export default function({ textView }) {
             $line: line or 1;
             $start;
             $end;
-            $unit: $profile.type = 'memory' ? 'Kb' : 'ms';
             $scriptFunction: $profile.codesByCallFrame[=> callFrame = @];
-            $values: $profile
-                | $profile.nonFilteredTimings
-                    ? callFramePositionsTimings or callFramesTimings
-                    : callFramePositionsTimingsFiltered or callFramesTimingsFiltered;
 
             $inlinePoints: $scriptFunction.codes
                 | $[-1]
@@ -32,26 +29,26 @@ export default function({ textView }) {
 
             $sampleMarkContent: {
                 view: 'text',
-                data: 'value[prop] | $ > 0 ? (@.prop = "selfTime" ? "self: " : "nested: ") + unit() : ""'
+                data: 'value[prop] | $ > 0 ? (@.prop = "selfValue" ? "self: " : "nested: ") + unit() : ""'
             };
             $sampleMarks: $values.entries
                 | $[].entry.callFrame
                     ? .[entry.callFrame = @]
                     : $[=> entry = @]
                 |? .($pos: entry.scriptOffset | is number and $ != -1 ? $ - $sourceSliceStart : $start - $sourceSliceStart; [
-                    selfTime ? {
+                    selfValue ? {
                         offset: $pos,
                         kind: 'self',
                         content: $sampleMarkContent,
                         value: $values.entries[entryIndex],
-                        prop: 'selfTime'
+                        prop: 'selfValue'
                     },
-                    nestedTime ? {
+                    nestedValue ? {
                         offset: $pos,
                         kind: 'nested',
                         content: $sampleMarkContent,
                         value: $values.entries[entryIndex],
-                        prop: 'nestedTime'
+                        prop: 'nestedValue'
                     },
                 ]).[];
 
