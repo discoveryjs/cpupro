@@ -41,7 +41,6 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
 
         {
             $binSize,
-            binSamples: $binCount.countSamples(),
             $totalValueBins,
             bins: mask.binCallsFromMask($binCount),
             nested: nested.({
@@ -67,7 +66,12 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
                         className: 'timeline-segment-info',
                         content: [
                             { view: 'block', content: 'text:`Range: ${#.labelStart.formatValue(#.resolution)} – ${#.labelEnd.formatValue(#.resolution)}`' },
-                            { view: 'block', content: 'text:`Samples: ${binSamples[#.segmentStart:#.segmentEnd + 1].sum() or 0}`' },
+                            // Samples of the hovered segment are counted when it's shown, as a single bin over it
+                            {
+                                view: 'block',
+                                context: '{ ...#, scope({ viewport: #.detail }) }',
+                                content: 'text:`Samples: ${1.countSamples().sum()}`'
+                            },
                             { view: 'block', content: ['text:"Duration: "', 'metric:{ value: #.timeEnd - #.timeStart, total: totalValue, resolution: #.resolution }'] }
                         ]
                     },

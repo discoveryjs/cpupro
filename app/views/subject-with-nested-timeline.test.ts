@@ -4,6 +4,7 @@ import jora from 'jora';
 import { methods } from '../jora/index.mjs';
 import { resolveScopeProfileLine } from '../jora/profile.js';
 import { createRootScope, deriveScope } from '../jora/scope.js';
+import { lineExtent } from '../jora/viewport.js';
 import { createProfile, type Profile } from '../prepare/profile.mjs';
 import { createProfileFixture, joinSession } from '../../test/fixtures/profile.js';
 import { evaluateModule } from '../../test/helpers/evaluate-module.js';
@@ -233,7 +234,6 @@ test('ruler details sum the bins of the selected segments', () => {
     const details = ruler.details;
     const list = findView(details, { className: 'category-timings-list' });
     const value = {
-        binSamples: [1, 0, 2, 5],
         bins: [0, 3, 1, 2],
         totalValueBins: [2, 4, 1, 3]
     };
@@ -248,7 +248,6 @@ test('ruler details sum the bins of the selected segments', () => {
     const content = (prefix: string) => contentQuery(findContent(details, prefix))(data, context);
     const className = propQuery(list.itemConfig.className);
 
-    assert.equal(content('text:`Samples:'), 'Samples: 2');
     assert.deepEqual(content('metric:{ value:'), { value: 20, total: 100, resolution: 2 });
     assert.deepEqual(content('metric:{ metricName: "selfValue"'), {
         metricName: 'selfValue',
@@ -300,6 +299,23 @@ test('code ticks of a call frame are placed in recording coordinates, rounded to
         [1040, 1045, segments[0], codes[1]],
         [1060, 1062, segments[1], codes[1]]
     ]);
+});
+
+// Three samples of 10 units each from the start of the line extent
+test.each([
+    ['the whole extent', 0, 30, 3],
+    ['parts of two samples', 5, 15, 2],
+    ['a part of one sample', 12, 18, 1]
+])('ruler details count samples of the hovered segment over %s once each', async (_, start, end, count) => {
+    const { profile } = await createProfileFixture({ cpuOnly: true });
+    const block = findView(ruler.details, { context: '{ ...#, scope({ viewport: #.detail }) }' });
+    const origin = lineExtent(profile.timeline!).start;
+    const context = categoryQuery(block.context)(null, {
+        scope: rootScope(profile),
+        detail: { start: origin + start, end: origin + end }
+    });
+
+    assert.equal(contentQuery(block.content)(null, context), `Samples: ${count}`);
 });
 
 // Bins of the window over -10..90 are of 5 units, a recording is of 100 units
