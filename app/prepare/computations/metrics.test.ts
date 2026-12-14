@@ -140,6 +140,21 @@ test('the entry of an entity is the one its dictionary\'s entries have, whicheve
     assert.equal(all.dict.getEntry(module as never), null);
 });
 
+test('the entries of a script are those of its entities the filter accepts, in the order of the dictionary', async () => {
+    const { profile } = await createProfileFixture();
+    const { dict } = findBreakdown(profile.memline!, 'location').locations!.filtered;
+    const script = dict.dictionary.find(location => location.script !== null)!.script!;
+    const accept = (location: (typeof dict.dictionary)[number]) => location.scriptOffset > 0;
+    const entries = dict.getScriptEntries(script, accept);
+    const expected = dict.entries.filter(({ entry }) => entry.script === script && accept(entry));
+
+    assert.ok(entries.length > 0);
+    assert.equal(entries.length, expected.length);
+    for (let i = 0; i < entries.length; i++) {
+        assert.equal(entries[i], expected[i]);
+    }
+});
+
 test('cumulative values, totals and tree metrics stay exact beyond 2^32', async () => {
     const { breakdown } = await createLineFixture({
         type: 'memline',

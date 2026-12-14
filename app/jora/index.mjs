@@ -168,6 +168,11 @@ export const methods = {
             return source.getEntry(subject);
         }
     },
+    getScriptEntries(source, script, accept) {
+        if (typeof source?.getScriptEntries === 'function') {
+            return source.getScriptEntries(script, accept);
+        }
+    },
     updownSum(values, getValue = value => value) {
         let up = 0;
         let down = 0;

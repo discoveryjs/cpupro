@@ -1,5 +1,5 @@
 import { Observer, exposeGetters } from './misc.js';
-import { CpuProNode } from '../types.js';
+import { CpuProNode, CpuProScript } from '../types.js';
 import { CallTree, AncestorSubsetCallTree } from './call-tree.js';
 import { Population, PopulationFiltered } from './population.js';
 import {
@@ -297,6 +297,41 @@ function getDictionaryEntityPositions(dictionary: readonly unknown[]) {
     return positions;
 }
 
+// Positions of the entities of the dictionaries of trees by their scripts: a source view reads the metrics of the
+// locations within a function, of a dictionary of up to hundreds of thousands of locations, tens of thousands of
+// a script. Entities without a script (packages, categories) have none
+const dictionaryScriptEntityPositions = new WeakMap<readonly unknown[], Map<CpuProScript, number[]>>();
+
+function getDictionaryScriptEntityPositions(dictionary: readonly CpuProNode[]) {
+    let positions = dictionaryScriptEntityPositions.get(dictionary);
+
+    if (positions === undefined) {
+        positions = new Map();
+
+        for (let i = 0; i < dictionary.length; i++) {
+            const entity = dictionary[i];
+            const script = 'script' in entity
+                ? entity.script
+                : null;
+
+            if (script !== null) {
+                let scriptPositions = positions.get(script);
+
+                if (scriptPositions === undefined) {
+                    scriptPositions = [];
+                    positions.set(script, scriptPositions);
+                }
+
+                scriptPositions.push(i);
+            }
+        }
+
+        dictionaryScriptEntityPositions.set(dictionary, positions);
+    }
+
+    return positions;
+}
+
 function createDictionaryMetric<T>(entryIndex: number, entry: T, values: () => DictionaryMetricsMap<T>) {
     const metric = {
         entryIndex,
@@ -370,9 +405,30 @@ export class DictionaryMetrics<T extends CpuProNode> extends Observer {
             return null;
         }
 
+        return this.#entryAt(position);
+    }
+
+    // The entries of the entities of a script the filter accepts, in the order of the dictionary
+    getScriptEntries(script: CpuProScript, accept: (entity: T) => unknown) {
+        const { dictionary } = this;
+        const positions = getDictionaryScriptEntityPositions(dictionary).get(script) ?? [];
+        const entries: DictionaryMetric<T>[] = [];
+
+        for (let i = 0; i < positions.length; i++) {
+            const position = positions[i];
+
+            if (accept(dictionary[position])) {
+                entries.push(this.#entryAt(position));
+            }
+        }
+
+        return entries;
+    }
+
+    #entryAt(position: number) {
         const entries = this.#entries ??= new Array(this.dictionary.length);
 
-        entries[position] ??= createDictionaryMetric(position, sourceEntry, this.#values);
+        entries[position] ??= createDictionaryMetric(position, this.dictionary[position], this.#values);
 
         return entries[position];
     }

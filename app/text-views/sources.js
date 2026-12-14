@@ -31,23 +31,22 @@ export default function({ textView }) {
                 view: 'text',
                 data: 'value[prop] | $ > 0 ? (@.prop = "selfValue" ? "self: " : "nested: ") + unit() : ""'
             };
-            $sampleMarks: $values.entries
-                | $[].entry.callFrame
-                    ? .[entry.callFrame = @]
-                    : $[=> entry = @]
+            $sampleMarks: #.scope.breakdown.locations
+                ? $values.getScriptEntries($script, => callFrame = @)
+                : $values.getEntry(@)
                 |? .($pos: entry.scriptOffset | is number and $ != -1 ? $ - $sourceSliceStart : $start - $sourceSliceStart; [
                     selfValue ? {
                         offset: $pos,
                         kind: 'self',
                         content: $sampleMarkContent,
-                        value: $values.entries[entryIndex],
+                        value: $,
                         prop: 'selfValue'
                     },
                     nestedValue ? {
                         offset: $pos,
                         kind: 'nested',
                         content: $sampleMarkContent,
-                        value: $values.entries[entryIndex],
+                        value: $,
                         prop: 'nestedValue'
                     },
                 ]).[];

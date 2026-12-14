@@ -167,10 +167,9 @@ const sourceQuery = `{
             ]
         }]
     };
-    $sampleMarks: $values.dict.entries
-        | $[].entry.callFrame
-            ? .[entry | script = $script and (callFrame = @ or (scriptOffset >= $start and scriptOffset <= $end))]
-            : $[=> entry = @]
+    $sampleMarks: $scopeBreakdown.locations
+        ? $values.dict.getScriptEntries($script, => callFrame = @ or (scriptOffset >= $start and scriptOffset <= $end))
+        : $values.dict.getEntry(@)
         |? .(
             $noloc: entry.scriptOffset = -1;
             $offset: entry.scriptOffset | (is number and $ != -1 ?: $start) - $sourceSliceStart; [
@@ -180,7 +179,7 @@ const sourceQuery = `{
                 kind: 'self',
                 className: $noloc ? 'noloc',
                 content: $sampleMarkContent,
-                value: $values.dict.entries[entryIndex],
+                value: $,
                 values: $values.nodes,
                 metrics: $scopeBreakdown.populationFiltered,
                 prop: 'selfValue',
@@ -193,7 +192,7 @@ const sourceQuery = `{
                 kind: 'nested',
                 className: $noloc ? 'noloc',
                 content: $sampleMarkContent,
-                value: $values.dict.entries[entryIndex],
+                value: $,
                 prop: 'nestedValue',
                 postfix: $unit,
                 tooltip: $nestedValueTooltipView
