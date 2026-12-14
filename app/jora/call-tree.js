@@ -1,6 +1,6 @@
 import { CallTree } from '../prepare/computations/call-tree.js';
 import { TreeMetrics } from '../prepare/computations/metrics.js';
-import { getProfileOrScopeProfile } from './profile.js';
+import { getProfileOrScopeProfile, resolveScopeProfileLineBreakdown } from './profile.js';
 
 export function makeDictMask(tree, test) {
     const { dictionary } = tree;
@@ -211,19 +211,19 @@ export const methods = {
         return result;
     },
 
+    // The first and last positions of an entry on the timeline of a profile, in the breakdown of the scope
     bounds(entry, type, profile) {
-        const { tree } = getProfileOrScopeProfile(profile, this.context)?.timeline;
-        let map;
+        const line = getProfileOrScopeProfile(profile, this.context)?.timeline;
+        const breakdown = resolveScopeProfileLineBreakdown(null, line, this.context);
+        let dimension = null;
 
         switch (type) {
-            case 'call-frame': map = tree.callFrames.bounds.entriesMap; break;
-            case 'module':     map = tree.modules.bounds.entriesMap; break;
-            case 'package':    map = tree.packages.bounds.entriesMap; break;
-            case 'category':   map = tree.categories.bounds.entriesMap; break;
+            case 'call-frame': dimension = breakdown?.callFrames; break;
+            case 'module':     dimension = breakdown?.modules; break;
+            case 'package':    dimension = breakdown?.packages; break;
+            case 'category':   dimension = breakdown?.categories; break;
         }
 
-        if (map) {
-            return map.get(entry);
-        }
+        return dimension?.bounds.entriesMap.get(entry);
     }
 };

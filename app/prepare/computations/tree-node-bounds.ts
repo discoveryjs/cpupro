@@ -1,6 +1,5 @@
 import type { CpuProNode } from '../types.js';
 import type { CallTree } from './call-tree.js';
-import type { DictionaryMetric } from './metrics.js';
 
 export type DictionaryBounds<T> = {
     entryIndex: number;
@@ -12,7 +11,7 @@ export type DictionaryBounds<T> = {
 export class TreeValueBounds<T extends CpuProNode> {
     #seenVectors: WeakRef<{ firstSeen: Float64Array; lastSeen: Float64Array }>;
     #entries: WeakRef<DictionaryBounds<T>[]>;
-    #entriesMap: WeakRef<Map<T, DictionaryMetric<T>>>;
+    #entriesMap: WeakRef<Map<T, DictionaryBounds<T>>>;
     tree: CallTree<T>;
     sampleToNode: Uint32Array;
     cumulative: Float64Array;
@@ -112,7 +111,6 @@ export class TreeValueBounds<T extends CpuProNode> {
 
     get entriesMap() {
         let map = this.#entriesMap?.deref();
-        debugger;
 
         if (map === undefined) {
             this.#entriesMap = new WeakRef(map = this.entries.reduce(

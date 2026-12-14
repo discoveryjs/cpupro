@@ -3,7 +3,9 @@ import { test } from 'vitest';
 import { CallTree } from '../prepare/computations/call-tree.js';
 import { TreeMetrics } from '../prepare/computations/metrics.js';
 import { subtreeFromParent, nestedFromNodesSubtree } from '../prepare/computations/build-trees.js';
+import { createProfileFixture } from '../../test/fixtures/profile.js';
 import { makeDictMask, makeSamplesMask, methods } from './call-tree.js';
+import { createRootScope } from './scope.js';
 
 // Nodes: 0 root, 1 a, 2 b (in a), 3 a (in b, recursive), 4 c; samples are on nodes 1, 2, 3, 4, 2, 0
 function createMetrics() {
@@ -163,4 +165,22 @@ test('nestedValues() sums self values of nodes nested in the subject once per no
 
     assert.deepEqual(methods.nestedValues(metrics, 'a'), [{ entry: 'b', selfValue: 30 }]);
     assert.deepEqual(methods.nestedValues(metrics, 1, metrics.tree), [{ entry: 'b', selfValue: 30 }]);
+});
+
+// Samples are of the first function, the second and the first again, at positions 0, 10 and 20 of the timeline
+test('bounds() of an entry are its first and last positions in the breakdown of the scope on a profile timeline', async () => {
+    const { profile } = await createProfileFixture({ cpuOnly: true });
+    const breakdown = profile.timeline.breakdowns[0];
+    const scope = createRootScope([], profile, 'timeline', breakdown.kind);
+    const [, first, second] = breakdown.callFrames.tree.dictionary;
+    const bounds = (entry, type) => {
+        const { firstSeen, lastSeen } = methods.bounds.call({ context: { scope } }, entry, type, profile);
+
+        return [firstSeen, lastSeen];
+    };
+
+    assert.deepEqual(bounds(first, 'call-frame'), [0, 20]);
+    assert.deepEqual(bounds(second, 'call-frame'), [10, 10]);
+    assert.deepEqual(bounds(first.module, 'module'), [0, 20]);
+    assert.equal(methods.bounds.call({ context: { scope } }, { name: 'unsampled' }, 'call-frame'), undefined);
 });
