@@ -353,6 +353,161 @@ export class DictionaryMetrics<T extends CpuProNode> extends Observer {
     }
 }
 
+// Metrics of the entries of a dictionary by groups: the entries of group g are at [offsets[g], offsets[g + 1]) in
+// dictionary order, with their samples, self and total values
+export type GroupDictionaryMetrics = {
+    offsets: Uint32Array;
+    entries: Uint32Array;
+    samplesCount: Uint32Array;
+    selfValues: Float64Array;
+    totalValues: Float64Array;
+};
+
+// Positions of a line of time, its CPU samples: the node of a tree, and the count and the total of the events
+// of every position; a position of no events counts zero
+export type TreePositions = {
+    nodes: Uint32Array;
+    counts: ArrayLike<number>;
+    totals: ArrayLike<number>;
+};
+
+// Metrics of the dictionary of a tree by groups of intervals of positions [starts[i], ends[i]), a group taking
+// the indices of its intervals: an entry takes the self values of the nodes of its positions, and its total from
+// the subtrees of its nodes not nested in another of its nodes, as the metrics of all events do. A group sums the
+// nodes of its positions first, then takes every ancestor of those nodes once and sums the subtree of each from its
+// children. The sums take arrays of the size of the tree, allocated once and cleared by every group, as groups may
+// be read one by one
+export function createGroupDictionaryMetrics(tree: CallTree<unknown>) {
+    const { nodes, parent, nested, dictionary } = tree;
+    const nodeCounts = new Uint32Array(nodes.length);
+    const nodeSelfValues = new Float64Array(nodes.length);
+    const nodeNestedValues = new Float64Array(nodes.length);
+    const nodeTaken = new Uint8Array(nodes.length);
+    const chainNodes = new Uint32Array(nodes.length);
+    const chainStarts = new Uint32Array(nodes.length + 1);
+    const entryCounts = new Uint32Array(dictionary.length);
+    const entrySelfValues = new Float64Array(dictionary.length);
+    const entryTotalValues = new Float64Array(dictionary.length);
+    const entryMet = new Uint8Array(dictionary.length);
+    const metEntries = new Uint32Array(dictionary.length);
+    const touchedNodes: number[] = [];
+
+    return (
+        positions: TreePositions,
+        starts: Uint32Array,
+        ends: Uint32Array,
+        groupIntervals: number[][]
+    ): GroupDictionaryMetrics => {
+        const { counts, totals } = positions;
+        const positionNodes = positions.nodes;
+        const offsets = new Uint32Array(groupIntervals.length + 1);
+        const cells = {
+            entries: [] as number[],
+            samplesCount: [] as number[],
+            selfValues: [] as number[],
+            totalValues: [] as number[]
+        };
+
+        for (let group = 0; group < groupIntervals.length; group++) {
+            const intervals = groupIntervals[group];
+            let takenCount = 0;
+            let metCount = 0;
+
+            for (let i = 0; i < intervals.length; i++) {
+                const end = ends[intervals[i]];
+
+                for (let j = starts[intervals[i]]; j < end; j++) {
+                    const count = counts[j];
+
+                    if (count !== 0) {
+                        const node = positionNodes[j];
+
+                        if (nodeCounts[node] === 0) {
+                            touchedNodes.push(node);
+                        }
+
+                        nodeCounts[node] += count;
+                        nodeSelfValues[node] += totals[j];
+                    }
+                }
+            }
+
+            // A touched node and its ancestors up to a node taken before make a chain, the root ending the first
+            // one as its own parent: a node precedes its ancestors in its chain, and its taken parent is in an
+            // earlier chain
+            for (let i = 0; i < touchedNodes.length; i++) {
+                chainStarts[i] = takenCount;
+
+                for (let node = touchedNodes[i]; nodeTaken[node] === 0; node = parent[node]) {
+                    nodeTaken[node] = 1;
+                    chainNodes[takenCount++] = node;
+                }
+            }
+
+            chainStarts[touchedNodes.length] = takenCount;
+
+            // Chains from the last one take a node after all of its descendants, so its subtree is summed when
+            // the node passes it to its parent
+            for (let chain = touchedNodes.length - 1; chain >= 0; chain--) {
+                const chainEnd = chainStarts[chain + 1];
+
+                for (let i = chainStarts[chain]; i < chainEnd; i++) {
+                    const node = chainNodes[i];
+                    const entry = nodes[node];
+                    const subtreeValue = nodeSelfValues[node] + nodeNestedValues[node];
+
+                    if (entryMet[entry] === 0) {
+                        entryMet[entry] = 1;
+                        metEntries[metCount++] = entry;
+                    }
+
+                    entryCounts[entry] += nodeCounts[node];
+                    entrySelfValues[entry] += nodeSelfValues[node];
+
+                    if (nested[node] === 0) {
+                        entryTotalValues[entry] += subtreeValue;
+                    }
+
+                    if (node !== 0) {
+                        nodeNestedValues[parent[node]] += subtreeValue;
+                    }
+
+                    nodeCounts[node] = 0;
+                    nodeSelfValues[node] = 0;
+                    nodeNestedValues[node] = 0;
+                    nodeTaken[node] = 0;
+                }
+            }
+
+            const groupEntries = metEntries.subarray(0, metCount).sort();
+
+            for (let i = 0; i < groupEntries.length; i++) {
+                const entry = groupEntries[i];
+
+                cells.entries.push(entry);
+                cells.samplesCount.push(entryCounts[entry]);
+                cells.selfValues.push(entrySelfValues[entry]);
+                cells.totalValues.push(entryTotalValues[entry]);
+                entryMet[entry] = 0;
+                entryCounts[entry] = 0;
+                entrySelfValues[entry] = 0;
+                entryTotalValues[entry] = 0;
+            }
+
+            offsets[group + 1] = cells.entries.length;
+            touchedNodes.length = 0;
+        }
+
+        return {
+            offsets,
+            entries: Uint32Array.from(cells.entries),
+            samplesCount: Uint32Array.from(cells.samplesCount),
+            selfValues: Float64Array.from(cells.selfValues),
+            totalValues: Float64Array.from(cells.totalValues)
+        };
+    };
+}
+
 function copyMetrics<T>(source: DimensionMaps<T>, target: DimensionMaps<T>) {
     const { treeMap: sourceTreeMap, dictMap: sourceDictMap } = source;
     const { treeMap: targetTreeMap, dictMap: targetDictMap } = target;

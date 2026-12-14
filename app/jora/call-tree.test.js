@@ -4,6 +4,7 @@ import { CallTree } from '../prepare/computations/call-tree.js';
 import { TreeMetrics } from '../prepare/computations/metrics.js';
 import { subtreeFromParent, nestedFromNodesSubtree } from '../prepare/computations/build-trees.js';
 import { createProfileFixture } from '../../test/fixtures/profile.js';
+import { findBreakdown } from '../../test/fixtures/lines.js';
 import { makeDictMask, makeSamplesMask, methods } from './call-tree.js';
 import { createRootScope } from './scope.js';
 
@@ -183,4 +184,59 @@ test('bounds() of an entry are its first and last positions in the breakdown of 
     assert.deepEqual(bounds(second, 'call-frame'), [10, 10]);
     assert.deepEqual(bounds(first.module, 'module'), [0, 20]);
     assert.equal(methods.bounds.call({ context: { scope } }, { name: 'unsampled' }, 'call-frame'), undefined);
+});
+
+// Samples of the fixture's timeline start at 10, 20 and 30 and last 10; its allocations map to samples 0, 1, 1 and 2.
+// The outer event covers every sample, the innermost one takes the second sample from the outer and the inner one
+const outer = { tm: 10, duration: 30 };
+const inner = { tm: 20, duration: 10 };
+const innermost = { tm: 20, duration: 5 };
+const plainEntry = ({ entryIndex, entry, samples, selfValue, nestedValue, totalValue }) => ({
+    entryIndex,
+    entry,
+    samples,
+    selfValue,
+    nestedValue,
+    totalValue
+});
+
+// The own entries of the events summed by entry, as the dictionary of the line gives them
+function sumOwnEntries(rows) {
+    const sums = new Map();
+
+    for (const row of rows) {
+        for (const own of row.ownEntries) {
+            const sum = sums.get(own.entryIndex) ?? { ...own, samples: 0, selfValue: 0, nestedValue: 0, totalValue: 0 };
+
+            sum.samples += own.samples;
+            sum.selfValue += own.selfValue;
+            sum.nestedValue += own.nestedValue;
+            sum.totalValue += own.totalValue;
+            sums.set(own.entryIndex, sum);
+        }
+    }
+
+    return [...sums.values()].sort((a, b) => a.entryIndex - b.entryIndex);
+}
+
+test.each(['timeline', 'memline'])('dictionary metrics within events of the %s: the entries of an event covering the line are those of the line, own entries of events partition them', async lineType => {
+    const { profile } = await createProfileFixture();
+    const breakdown = findBreakdown(profile[lineType], 'call-stack');
+    const lineEntries = breakdown.callFrames.all.dict.entries
+        .filter(entry => entry.totalValue !== 0)
+        .map(plainEntry);
+    const rows = methods.eventDictionaryMetrics([innermost, inner, outer], breakdown, 'callFrames');
+
+    assert.deepEqual(rows.map(row => row.event), [outer, inner, innermost]);
+    assert.deepEqual(rows[0].entries, lineEntries);
+    assert.deepEqual(rows[1].entries, rows[2].entries);
+    assert.deepEqual(rows[1].ownEntries, []);
+    assert.deepEqual(sumOwnEntries(rows), lineEntries);
+});
+
+test('there are no dictionary metrics within events for allocations by their own locations', async () => {
+    const { profile } = await createProfileFixture();
+    const breakdown = findBreakdown(profile.memline, 'location');
+
+    assert.equal(methods.eventDictionaryMetrics([outer], breakdown, 'callFrames'), null);
 });

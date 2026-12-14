@@ -1,6 +1,8 @@
 import { CallTree } from '../prepare/computations/call-tree.js';
-import { TreeMetrics } from '../prepare/computations/metrics.js';
+import { TreeMetrics, createGroupDictionaryMetrics } from '../prepare/computations/metrics.js';
+import { timeIntervalEvents } from '../prepare/computations/line-mapping.js';
 import { getProfileOrScopeProfile, resolveScopeProfileLineBreakdown } from './profile.js';
+import { methods as samplesMethods } from './samples.js';
 
 export function makeDictMask(tree, test) {
     const { dictionary } = tree;
@@ -31,6 +33,119 @@ export function makeSamplesMask(treeMetrics, test, extraSize = 0) {
     }
 
     return mask;
+}
+
+// The line of time whose CPU samples are the positions of a breakdown's events: the line itself when it's of time, or
+// the line of time its line maps to when its samples are those of another source by CPU sample (allocations of
+// call stacks); null otherwise, e.g. for allocations by their own locations
+function timeLineOfBreakdown(breakdown) {
+    const { line, source } = breakdown;
+
+    if (line.kind === 'time') {
+        return line;
+    }
+
+    if (source.origin === undefined) {
+        return null;
+    }
+
+    return line.mappings.timeline?.line ?? null;
+}
+
+// The node of a tree dimension, the count and the total of the events of the breakdown's filtered population at
+// every CPU sample: the events of a line of time are its samples, the allocations of a sample are summed by the
+// population as the samples of its source
+function timePositions(breakdown, dimension) {
+    const population = breakdown.populationFiltered;
+    const { sampleToNode } = breakdown[dimension];
+
+    if (breakdown.line.kind !== 'time') {
+        return {
+            nodes: sampleToNode,
+            counts: population.samplesCount,
+            totals: population.samplesTotal
+        };
+    }
+
+    const { samples, values, sinkId } = population;
+    const nodes = new Uint32Array(samples.length);
+    const counts = new Uint8Array(samples.length);
+
+    for (let i = 0; i < samples.length; i++) {
+        if (values[i] !== 0 && samples[i] !== sinkId) {
+            nodes[i] = sampleToNode[samples[i]];
+            counts[i] = 1;
+        }
+    }
+
+    return {
+        nodes,
+        counts,
+        totals: values
+    };
+}
+
+// Metrics of the events within events of time, made when first read from the population at the first read: those of
+// the interval of an event, and those of the innermost runs of all events at once. A row keeps typed metrics only,
+// its entries are made on every read
+function createEventMetrics(breakdown, dimension, runs, intervals) {
+    const { tree } = breakdown[dimension];
+    const groupMetrics = createGroupDictionaryMetrics(tree);
+    const runsOfEvents = runs.dict.map(() => []);
+    const inclusive = [];
+    let positions = null;
+    let innermost = null;
+    const readPositions = () => positions ??= timePositions(breakdown, dimension);
+
+    for (let i = 0; i < runs.groups.length; i++) {
+        runsOfEvents[runs.groups[i]].push(i);
+    }
+
+    return {
+        dictionary: tree.dictionary,
+        inclusive: index =>
+            inclusive[index] ??= groupMetrics(readPositions(), intervals.starts, intervals.ends, [[index]]),
+        innermost: () =>
+            innermost ??= groupMetrics(readPositions(), runs.starts, runs.ends, runsOfEvents)
+    };
+}
+
+// Entries of a group of metrics in the shape of the entries of a dictionary
+function groupEntries(metrics, group, dictionary) {
+    const { offsets, entries, samplesCount, selfValues, totalValues } = metrics;
+    const end = offsets[group + 1];
+    const result = [];
+
+    for (let i = offsets[group]; i < end; i++) {
+        const entryIndex = entries[i];
+
+        result.push({
+            entryIndex,
+            entry: dictionary[entryIndex],
+            samples: samplesCount[i],
+            selfValue: selfValues[i],
+            nestedValue: totalValues[i] - selfValues[i],
+            totalValue: totalValues[i]
+        });
+    }
+
+    return result;
+}
+
+// A row of an event with own getters, as Jora reads own properties
+function eventMetricsRow(event, index, eventMetrics) {
+    const { dictionary } = eventMetrics;
+
+    return Object.defineProperties({ event }, {
+        entries: {
+            enumerable: true,
+            get: () => groupEntries(eventMetrics.inclusive(index), 0, dictionary)
+        },
+        ownEntries: {
+            enumerable: true,
+            get: () => groupEntries(eventMetrics.innermost(), index, dictionary)
+        }
+    });
 }
 
 export const methods = {
@@ -225,5 +340,31 @@ export const methods = {
         }
 
         return dimension?.bounds.entriesMap.get(entry);
+    },
+
+    // Metrics of the dictionary of a tree dimension (callFrames, modules, …) of a breakdown within events of time with
+    // a duration (user timings, tasks, …): a row per event, in the order of eventRuns. The entries of a row are of
+    // the CPU samples within its event, or of their allocations; its own entries are of those whose innermost event
+    // it is, so the own entries of all rows partition the samples within events. Entries take the shape of
+    // the entries of a dictionary and the values of the breakdown's filtered population when first read. Null for
+    // a breakdown whose events are neither CPU samples nor allocations of them
+    eventDictionaryMetrics(events, breakdown, dimension) {
+        const time = timeLineOfBreakdown(breakdown);
+
+        if (time === null) {
+            return null;
+        }
+
+        const runs = samplesMethods.eventRuns(events, time);
+
+        if (runs === null) {
+            return null;
+        }
+
+        const intervals = timeIntervalEvents(runs.dict, time);
+        const eventMetrics = createEventMetrics(breakdown, dimension, runs, intervals);
+        const row = (event, index) => eventMetricsRow(event, index, eventMetrics);
+
+        return runs.dict.map(row);
     }
 };

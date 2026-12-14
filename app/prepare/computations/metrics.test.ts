@@ -3,7 +3,9 @@ import { afterEach, test, vi } from 'vitest';
 import { createLineFixture, createProfileFixture } from '../../../test/fixtures/profile.js';
 import { findBreakdown } from '../../../test/fixtures/lines.js';
 import { sum } from '../../../test/helpers/values.js';
-import { createSampleBreakdown } from './metrics.js';
+import { CallTree } from './call-tree.js';
+import { nestedFromNodesSubtree, subtreeFromParent } from './build-trees.js';
+import { createGroupDictionaryMetrics, createSampleBreakdown } from './metrics.js';
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -180,4 +182,28 @@ test('metrics of any number of breakdowns are computed through one WASM memory',
     }
 
     assert.ok(memories.mock.calls.length <= 1);
+});
+
+// Nodes: 0 root, 1 a, 2 b (in a), 3 a (in b, recursive), 4 c. The first group's first node is a, so the chain of a
+// and the root is taken before the chains of the descendants of a, which pass their subtrees to a before a passes
+// its own to the root. The second group touches the root itself, after the chains of c and of b with a
+test('group dictionary metrics sum the subtrees of the nodes of a group from its descendants first', () => {
+    const dictionary = ['root', 'a', 'b', 'c'];
+    const nodes = new Uint32Array([0, 1, 2, 1, 3]);
+    const parent = new Uint32Array([0, 0, 1, 2, 0]);
+    const subtree = subtreeFromParent(parent);
+    const nested = nestedFromNodesSubtree(nodes, subtree, dictionary.length);
+    const groupMetrics = createGroupDictionaryMetrics(new CallTree(dictionary, nodes, parent, subtree, nested));
+    const positions = {
+        nodes: new Uint32Array([1, 2, 3, 4, 2, 0]),
+        counts: new Uint8Array([1, 1, 1, 1, 1, 1]),
+        totals: new Float64Array([10, 20, 30, 40, 50, 5])
+    };
+    const metrics = groupMetrics(positions, new Uint32Array([0, 3]), new Uint32Array([5, 6]), [[0], [1]]);
+
+    assert.deepEqual([...metrics.offsets], [0, 4, 8]);
+    assert.deepEqual([...metrics.entries], [0, 1, 2, 3, 0, 1, 2, 3]);
+    assert.deepEqual([...metrics.samplesCount], [0, 2, 2, 1, 1, 0, 1, 1]);
+    assert.deepEqual([...metrics.selfValues], [0, 40, 70, 40, 5, 0, 50, 40]);
+    assert.deepEqual([...metrics.totalValues], [150, 110, 100, 40, 95, 50, 50, 40]);
 });
