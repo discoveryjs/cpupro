@@ -4,7 +4,7 @@ import { resolveScopeProfileLine, resolveScopeProfileLineBreakdown, resolveScope
 import { binningRange } from './viewport.js';
 import type { Population, PopulationFiltered } from '../prepare/computations/population.js';
 import { lowerBound } from '../prepare/computations/misc.js';
-import { aggregateAttribute } from '../prepare/lines/memline-attributes.mjs';
+import { aggregateAttributes, aggregateOwnerAttributes } from '../prepare/lines/attribute-totals.js';
 
 export function sampleRange(cumulative: Float64Array, total: number, skip: number, sourceTotal: number) {
     const start = Math.max(0, -skip);
@@ -70,11 +70,28 @@ function countSamples(n: number, viewport: PopulationFiltered, total: number, co
     return bins;
 }
 
+// Entries of a tuple of attributes (a cell of aggregateAttributes) by the names of the attributes, the entry of
+// the first attribute varying fastest
+function tupleEntries(attributes: ProfileLineAttribute[], tuple: number) {
+    const entries: Record<string, unknown> = {};
+    let rest = tuple;
+
+    for (let i = 0; i < attributes.length; i++) {
+        const { name, dict } = attributes[i];
+        const entryCount = dict.length;
+
+        entries[name] = dict[rest % entryCount];
+        rest = Math.floor(rest / entryCount);
+    }
+
+    return entries;
+}
+
 export const methods = {
     // Counts and totals of the dictionary entries of an attribute in a population
     attributeSampleTotals(attribute: ProfileLineAttribute, population: Population | PopulationFiltered) {
         const { dict } = attribute;
-        const { samplesCount, samplesTotal } = aggregateAttribute(population, attribute);
+        const { samplesCount, samplesTotal } = aggregateAttributes(population, [attribute]);
 
         return dict.map((entry, index) => ({ entry, count: samplesCount[index], size: samplesTotal[index] }));
     },
@@ -84,6 +101,58 @@ export const methods = {
         const { samplesCount, samplesTotal } = population.aggregateIntervals(starts, ends, subjects, dict.length);
 
         return dict.map((entry, index) => ({ entry, count: samplesCount[index], size: samplesTotal[index] }));
+    },
+    // Counts and totals of the allocations of a population by tuples of the entries of attributes, and by owner too
+    // when the compilation owners of the line are among the keys: a row per tuple with allocations, its entries by
+    // the names of the attributes apart from the fields of the row. Keys take one attribute at least, totals of owners
+    // alone are compilationOwnerTotals
+    allocationTupleTotals(keys: (ProfileLineAttribute | CompilationOwners)[], population: Population | PopulationFiltered) {
+        const attributes = keys.filter(key => 'keys' in key);
+        const owners = keys.find(key => 'subjects' in key) ?? null;
+        const rows: Record<string, unknown>[] = [];
+
+        if (owners === null) {
+            const { samplesCount, samplesTotal } = aggregateAttributes(population, attributes);
+
+            for (let tuple = 0; tuple < samplesCount.length; tuple++) {
+                const count = samplesCount[tuple];
+                const size = samplesTotal[tuple];
+
+                if (count !== 0 || size !== 0) {
+                    rows.push({
+                        entries: tupleEntries(attributes, tuple),
+                        count,
+                        size
+                    });
+                }
+            }
+
+            return rows;
+        }
+
+        const cells = aggregateOwnerAttributes(population, owners, attributes);
+
+        for (let i = 0; i < cells.tuples.length; i++) {
+            const count = cells.samplesCount[i];
+            const size = cells.samplesTotal[i];
+            const ownerIndex = cells.owners[i];
+
+            // An event of a run wholly beyond the ranges leaves its cell empty
+            if (count === 0 && size === 0) {
+                continue;
+            }
+
+            rows.push({
+                entries: tupleEntries(attributes, cells.tuples[i]),
+                owner: ownerIndex !== -1
+                    ? owners.dict[ownerIndex]
+                    : null,
+                count,
+                size
+            });
+        }
+
+        return rows;
     },
     // Events of a population accepted within its ranges, including zero-weight events at positions in the ranges
     populationEventCount(population: PopulationFiltered) {

@@ -2,7 +2,6 @@ import { allocTimespan, typeColor } from '../const.js';
 import { lowerBound } from '../computations/misc.js';
 import { asUint32Array } from '../misc/utils.js';
 import { allocationCodeTypes, allocationDictIndices } from './memline-attributes.compute.js';
-import type { Population, PopulationFiltered } from '../computations/population.js';
 import type {
     AllocationSpaceDictEntry,
     GcEpochDictEntry,
@@ -603,25 +602,6 @@ function consecutiveFirstId(
     return order === 'consecutive'
         ? ids[0]
         : undefined;
-}
-
-// Counts and totals of the dictionary entries of an attribute in a population: the sums of the codes of its values
-// add to their entries
-export function aggregateAttribute(population: Population | PopulationFiltered, attribute: ProfileLineAttribute) {
-    const { entries, dict } = attribute;
-    const codes = population.aggregateBy(attribute.keys, entries.length);
-    const samplesCount = new Uint32Array(dict.length);
-    const samplesTotal = new Float64Array(dict.length);
-
-    for (let i = 0; i < entries.length; i++) {
-        samplesCount[entries[i]] += codes.samplesCount[i];
-        samplesTotal[entries[i]] += codes.samplesTotal[i];
-    }
-
-    return {
-        samplesCount,
-        samplesTotal
-    };
 }
 
 // Values of an attribute per event, the dictionary indices of the entries of its keys, for queries and views over

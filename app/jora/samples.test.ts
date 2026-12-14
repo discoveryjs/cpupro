@@ -4,6 +4,8 @@ import { Population, PopulationFiltered } from '../prepare/computations/populati
 import { methods } from './samples.js';
 import { createLineFixture, createProfileFixture } from '../../test/fixtures/profile.js';
 import { allocationAttributes, scopeContext } from '../../test/fixtures/lines.js';
+import type { CompilationOwners } from '../prepare/lines/types.js';
+import type { CpuProCompilationSubject } from '../prepare/types.js';
 import { setEventPass } from '../../test/helpers/event-pass.js';
 
 test('a population event count includes zero-weight events within ranges and accepted by filters', () => {
@@ -140,5 +142,60 @@ test('attribute totals are of the dictionary entries of the attribute in a popul
         { entry: 'alive', count: 2, size: 64 },
         { entry: 'short-lived', count: 1, size: 32 },
         { entry: 'long-lived', count: 1, size: 64 }
+    ]);
+});
+
+// Rows of tuple totals by the names of their entries: a space by its code, other entries as they are
+function tupleNames(rows: Record<string, unknown>[]) {
+    return rows.map(row => {
+        const entries = row.entries as Record<string, unknown>;
+
+        return {
+            ...row,
+            entries: {
+                ...entries,
+                allocationSpace: (entries.allocationSpace as { code: string }).code
+            }
+        };
+    });
+}
+
+// Allocations of 16, 32, 48 and 64 bytes in new, new, old and old space: 0 and 2 alive, 1 short-lived, 3 long-lived
+test('tuple totals are of the tuples of entries of attributes, a row per tuple with allocations', async () => {
+    const { profile } = await createProfileFixture(allocationAttributes);
+    const line = profile.memline!;
+    const space = line.attributes.find(attribute => attribute.name === 'allocationSpace')!;
+    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const rows = methods.allocationTupleTotals([space, lifespan], line.breakdowns[0].population);
+
+    assert.deepEqual(tupleNames(rows), [
+        { entries: { allocationSpace: 'new_space', allocationLifespan: 'alive' }, count: 1, size: 16 },
+        { entries: { allocationSpace: 'old_space', allocationLifespan: 'alive' }, count: 1, size: 48 },
+        { entries: { allocationSpace: 'new_space', allocationLifespan: 'short-lived' }, count: 1, size: 32 },
+        { entries: { allocationSpace: 'old_space', allocationLifespan: 'long-lived' }, count: 1, size: 64 }
+    ]);
+});
+
+// Owners of the allocations: the first and the third are of a function, the second of another one, the last has none;
+// a range from byte 8 cuts the first allocation to its last 8 bytes and the last one to its first 4 bytes
+test('tuple totals by owner take the events of the runs of owners, their cuts, and the rest without an owner', async () => {
+    const { profile } = await createProfileFixture(allocationAttributes);
+    const line = profile.memline!;
+    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const population = line.breakdowns[0].populationFiltered;
+    const subjects = [{ scriptId: 1, start: 0 }, { scriptId: 1, start: 20 }] as CpuProCompilationSubject[];
+    const owners = {
+        starts: Uint32Array.of(0, 1, 2),
+        ends: Uint32Array.of(1, 2, 3),
+        subjects: Uint32Array.of(0, 1, 0),
+        dict: subjects
+    } as CompilationOwners;
+
+    population.setRanges([{ start: 8, end: 100 }]);
+
+    assert.deepEqual(methods.allocationTupleTotals([lifespan, owners], population), [
+        { entries: { allocationLifespan: 'alive' }, owner: subjects[0], count: 2, size: 56 },
+        { entries: { allocationLifespan: 'short-lived' }, owner: subjects[1], count: 1, size: 32 },
+        { entries: { allocationLifespan: 'long-lived' }, owner: null, count: 1, size: 4 }
     ]);
 });

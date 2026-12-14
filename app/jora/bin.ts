@@ -13,7 +13,7 @@ import { lowerBound } from '../prepare/computations/misc.js';
 import type { SampledTree } from '../prepare/computations/metrics.js';
 import { getLineColumnMaxima, type LineColumnMaxima } from '../prepare/lines/column-maxima.js';
 import type { BinRecords, EventSignatures, RangeRecords } from '../prepare/lines/event-signatures.js';
-import { aggregateAttribute } from '../prepare/lines/memline-attributes.mjs';
+import { aggregateAttributes } from '../prepare/lines/attribute-totals.js';
 
 // The breakdown of a line whose populations a view of the scope breakdown reads: the scope breakdown on its own line,
 // otherwise the line's breakdown of the same kind (call stacks of the memline are of the timeline's trees), otherwise
@@ -1025,7 +1025,7 @@ export const methods = {
             return [];
         }
 
-        const totals = aggregateAttribute(breakdown.population, attribute).samplesTotal;
+        const totals = aggregateAttributes(breakdown.population, [attribute]).samplesTotal;
 
         return attribute.dict.map((entry, index) => ({
             index,
@@ -1312,7 +1312,7 @@ export const methods = {
             );
 
             if (grouping === null && n === 1 && attribute && sourceRanges === null && coversSource) {
-                const { samplesTotal } = aggregateAttribute(viewport, attribute);
+                const { samplesTotal } = aggregateAttributes(viewport, [attribute]);
 
                 for (let index = 0; index < tracks.length; index++) {
                     tracks[index].value = samplesTotal[index];

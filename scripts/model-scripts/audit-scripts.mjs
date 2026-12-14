@@ -29,6 +29,72 @@ function distribution(map) {
         .sort((first, second) => second.bytes - first.bytes || second.count - first.count);
 }
 
+// How the owner of allocations resolves to a function of its script
+function ownerResolution(identity, entriesById, rangesByScript) {
+    if (!identity) {
+        return '(no owner)';
+    }
+
+    const script = entriesById.get(identity.scriptId)?.script;
+
+    if (!script) {
+        return '(script unresolved)';
+    }
+
+    const matches = rangesByScript.get(script).get(identity.start) || [];
+
+    if (script.functionRanges === null) {
+        return '(source unparsed)';
+    }
+
+    if (identity.start === 0 && matches.length > 0) {
+        return '(script/function ambiguous)';
+    }
+
+    if (matches.length > 1) {
+        return '(function ambiguous)';
+    }
+
+    if (matches.length === 1) {
+        return 'function';
+    }
+
+    return identity.start === 0 ? 'script' : '(function unresolved)';
+}
+
+// Allocations whose owner isn't the innermost compilation record over them, by event intervals (start, end],
+// assuming allocation IDs are consecutive and begin at 1
+function countOwnerMismatches(line, owner, records) {
+    const active = [];
+    let cursor = 0;
+    let mismatches = 0;
+
+    for (let index = 0; index < line.values.length; index++) {
+        const ownerIndex = owner.values[index];
+
+        while (active.length && active.at(-1).allocationEnd < index + 1) {
+            active.pop();
+        }
+
+        while (cursor < records.length && records[cursor].allocationStart < index + 1) {
+            const record = records[cursor++];
+
+            if (record.allocationEnd >= index + 1) {
+                active.push(record);
+            }
+        }
+
+        const expectedOwner = active.at(-1);
+        const actualOwner = owner.dict[ownerIndex];
+
+        if (expectedOwner ? !actualOwner || actualOwner.scriptId !== expectedOwner.scriptId || actualOwner.start !== expectedOwner.start : actualOwner) {
+            mismatches++;
+        }
+    }
+
+    return mismatches;
+}
+
 function auditAllocations(model, profile, entriesById, rangesByScript) {
     const line = profile.memline;
 
@@ -46,115 +112,62 @@ function auditAllocations(model, profile, entriesById, rangesByScript) {
     const byFunction = new Map();
     const byIdentity = new Map();
     const cross = new Map();
-    const groups = new Map();
-    const records = (profile.thread.compilations || []).filter(record =>
-        record.allocationStart !== null && record.allocationEnd > record.allocationStart
-    ).sort((first, second) => first.allocationStart - second.allocationStart ||
-        second.allocationEnd - first.allocationEnd || first.tm - second.tm || second.duration - first.duration);
-    const active = [];
-    let cursor = 0;
-    let ownerMismatches = 0;
+    // Compilation records over allocations, an outer one before the inner ones starting with it
+    const records = model.query(`
+        compilations
+            .[allocationStart != null and allocationEnd > allocationStart]
+            .sort(allocationStart asc, allocationEnd desc, tm asc, duration desc)
+    `, profile.thread);
+    // Allocations by owner, stage and type, of the base population of the line: all allocations
+    const tuples = model.query('keys.allocationTupleTotals(population)', {
+        keys: [type, stage, owner].filter(Boolean),
+        population: line.breakdowns[0].population
+    });
+    const resolutions = new Map();
     let totalBytes = 0;
 
-    for (let index = 0; index < line.values.length; index++) {
-        const bytes = line.values[index];
-        const ownerIndex = owner?.values[index] ?? -1;
-        const stageIndex = stage?.values[index] ?? -1;
-        const typeIndex = type?.values[index] ?? -1;
+    for (const tuple of tuples) {
+        const identity = tuple.owner ?? null;
+        const stageName = tuple.entries.allocationCompilationStage ?? '(unknown stage)';
+        const typeName = tuple.entries.allocationType ?? '(unknown type)';
+        let resolution = resolutions.get(identity);
 
-        while (active.length && active.at(-1).allocationEnd < index + 1) {
-            active.pop();
-        }
-
-        while (cursor < records.length && records[cursor].allocationStart < index + 1) {
-            const record = records[cursor++];
-
-            if (record.allocationEnd >= index + 1) {
-                active.push(record);
-            }
-        }
-
-        const expectedOwner = active.at(-1);
-        const actualOwner = owner?.dict[ownerIndex];
-
-        if (expectedOwner ? !actualOwner || actualOwner.scriptId !== expectedOwner.scriptId || actualOwner.start !== expectedOwner.start : actualOwner) {
-            ownerMismatches++;
-        }
-
-        let stages = groups.get(ownerIndex);
-
-        if (!stages) {
-            groups.set(ownerIndex, stages = new Map());
-        }
-
-        let types = stages.get(stageIndex);
-
-        if (!types) {
-            stages.set(stageIndex, types = new Map());
-        }
-
-        const totals = bucket(types, typeIndex);
-
-        totals.count++;
-        totals.bytes += bytes;
-        totalBytes += bytes;
-    }
-
-    for (const [ownerIndex, stages] of groups) {
-        const identity = owner?.dict[ownerIndex];
-        const entry = identity ? entriesById.get(identity.scriptId) : null;
-        const script = entry?.script;
-        const matches = script ? rangesByScript.get(script).get(identity.start) || [] : [];
-        let resolution = '(no owner)';
-
-        if (identity) {
-            if (!script) {
-                resolution = '(script unresolved)';
-            } else if (script.functionRanges === null) {
-                resolution = '(source unparsed)';
-            } else if (identity.start === 0 && matches.length > 0) {
-                resolution = '(script/function ambiguous)';
-            } else if (matches.length > 1) {
-                resolution = '(function ambiguous)';
-            } else if (matches.length === 1) {
-                resolution = 'function';
-            } else {
-                resolution = identity.start === 0 ? 'script' : '(function unresolved)';
-            }
+        if (resolution === undefined) {
+            resolution = ownerResolution(identity, entriesById, rangesByScript);
+            resolutions.set(identity, resolution);
         }
 
         const scriptKey = identity?.scriptId ?? '(no script)';
         const functionKey = identity ? `${identity.scriptId}:${identity.start}` : '(no owner)';
+        const crossKey = JSON.stringify([stageName, scriptKey, typeName]);
 
-        for (const [stageIndex, types] of stages) {
-            const stageName = stage?.dict[stageIndex] ?? '(unknown stage)';
-
-            for (const [typeIndex, totals] of types) {
-                const typeName = type?.dict[typeIndex] ?? '(unknown type)';
-                const crossKey = JSON.stringify([stageName, scriptKey, typeName]);
-
-                for (const aggregate of [
-                    bucket(byType, typeName),
-                    bucket(byStage, stageName),
-                    bucket(byScript, scriptKey),
-                    bucket(byFunction, functionKey),
-                    bucket(byIdentity, resolution),
-                    bucket(cross, crossKey)
-                ]) {
-                    aggregate.count += totals.count;
-                    aggregate.bytes += totals.bytes;
-                }
-            }
+        for (const aggregate of [
+            bucket(byType, typeName),
+            bucket(byStage, stageName),
+            bucket(byScript, scriptKey),
+            bucket(byFunction, functionKey),
+            bucket(byIdentity, resolution),
+            bucket(cross, crossKey)
+        ]) {
+            aggregate.count += tuple.count;
+            aggregate.bytes += tuple.size;
         }
+
+        totalBytes += tuple.size;
     }
+
+    // The check of owners takes allocation IDs for 1 to N, so records beyond the allocations leave it out
+    const isWithinAllocations = record => record.allocationStart >= 0 && record.allocationEnd <= line.values.length;
+    const ownerMismatches = owner && records.every(isWithinAllocations)
+        ? countOwnerMismatches(line, owner, records)
+        : null;
 
     return {
         count: line.values.length,
         bytes: totalBytes,
         stageMismatches: model.query('allocationStageMismatches()', profile, model.getContext()),
-        ownerMismatchesAssumingIds1ToN: owner && records.every(record => record.allocationStart >= 0 && record.allocationEnd <= line.values.length)
-            ? ownerMismatches : null,
-        attributes: line.attributes.map(attribute => ({ name: attribute.name, length: attribute.values.length })),
+        ownerMismatchesAssumingIds1ToN: ownerMismatches,
+        attributes: line.attributes.map(attribute => ({ name: attribute.name, length: attribute.keys.length })),
         byType: distribution(byType),
         byStage: distribution(byStage),
         byScript: distribution(byScript).map(entry => ({ ...entry, url: entriesById.get(entry.name)?.script.url ?? null })),
