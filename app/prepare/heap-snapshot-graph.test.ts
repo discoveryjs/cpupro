@@ -19,80 +19,229 @@ const UNHELD = 0;
 
 // A graph by the targets of every node's edges, each edge strong unless listed as weak by [source, target]
 function createGraph(targets: number[][], weak: [number, number][] = []) {
+    const weakEdges = new Set<string>();
+    const edgeCounts: number[] = [];
     const toNodes: number[] = [];
     const edgeTypes: number[] = [];
 
+    for (let i = 0; i < weak.length; i++) {
+        weakEdges.add(weak[i][0] + '-' + weak[i][1]);
+    }
+
     for (let i = 0; i < targets.length; i++) {
+        edgeCounts.push(targets[i].length);
+
         for (let j = 0; j < targets[i].length; j++) {
-            const isWeak = weak.some(([source, target]) => source === i && target === targets[i][j]);
+            const edgeType = weakEdges.has(i + '-' + targets[i][j])
+                ? WEAK
+                : STRONG;
 
             toNodes.push(targets[i][j]);
-            edgeTypes.push(isWeak ? WEAK : STRONG);
+            edgeTypes.push(edgeType);
         }
     }
 
     return {
-        firstEdges: computeFirstEdges(targets.map(nodeTargets => nodeTargets.length), targets.length),
+        firstEdges: computeFirstEdges(edgeCounts, targets.length),
         toNodes: new Uint32Array(toNodes),
         edgeTypes: new Uint8Array(edgeTypes)
     };
 }
 
-// The immediate dominator by definition: the dominator of a node every other dominator dominates, found as the
-// nearest node on a path from the root that cuts the node off the root
+// Nodes reached from the root by strong edges, not through the removed node; removing the root reaches none
+function reachable(targets: number[][], edgeTypes: Uint8Array, firstEdges: Uint32Array, removed: number) {
+    const seen = new Uint8Array(targets.length);
+    const stack: number[] = [];
+
+    if (removed !== 0) {
+        seen[0] = 1;
+        stack.push(0);
+    }
+
+    while (stack.length > 0) {
+        const node = stack.pop()!;
+
+        for (let i = 0; i < targets[node].length; i++) {
+            const target = targets[node][i];
+            const strong = edgeTypes[firstEdges[node] + i] !== WEAK;
+
+            if (strong && target !== removed && seen[target] === 0) {
+                seen[target] = 1;
+                stack.push(target);
+            }
+        }
+    }
+
+    return seen;
+}
+
+// The immediate dominator by definition: of the nodes that cut a node off the root when removed, the one every other
+// of them dominates, which is the one with the most dominators of its own
 function dominatorsByDefinition(targets: number[][], edgeTypes: Uint8Array, firstEdges: Uint32Array) {
-    const reachable = (removed: number) => {
-        const seen = new Uint8Array(targets.length);
-        const stack = removed === 0 ? [] : [0];
+    const nodeCount = targets.length;
+    const reached = reachable(targets, edgeTypes, firstEdges, -1);
+    const dominatorSets: number[][] = [];
+    const dominators: number[] = [];
 
-        if (removed !== 0) {
-            seen[0] = 1;
-        }
+    for (let i = 0; i < nodeCount; i++) {
+        dominatorSets.push([]);
+    }
 
-        while (stack.length > 0) {
-            const node = stack.pop()!;
+    for (let i = 0; i < nodeCount; i++) {
+        const reachedWithout = reachable(targets, edgeTypes, firstEdges, i);
 
-            for (let i = 0; i < targets[node].length; i++) {
-                const target = targets[node][i];
-
-                if (edgeTypes[firstEdges[node] + i] !== WEAK && target !== removed && seen[target] === 0) {
-                    seen[target] = 1;
-                    stack.push(target);
-                }
+        for (let j = 0; j < nodeCount; j++) {
+            if (j !== i && reached[j] === 1 && reachedWithout[j] === 0) {
+                dominatorSets[j].push(i);
             }
         }
+    }
 
-        return seen;
-    };
-    const reached = reachable(-1);
-    const dominatorSets = targets.map((_, node) => {
-        const set: number[] = [];
-
-        for (let i = 0; i < targets.length; i++) {
-            if (i !== node && reached[node] === 1 && reachable(i)[node] === 0) {
-                set.push(i);
-            }
-        }
-
-        return set;
-    });
-
-    return dominatorSets.map((set, node) => {
-        if (node === 0 || reached[node] === 0) {
-            return NO_NODE;
-        }
-
-        // the immediate dominator is the dominator with the most dominators of its own
+    for (let i = 0; i < nodeCount; i++) {
+        const set = dominatorSets[i];
         let immediate = set[0];
 
-        for (let i = 1; i < set.length; i++) {
-            if (dominatorSets[set[i]].length > dominatorSets[immediate].length) {
-                immediate = set[i];
+        if (i === 0 || reached[i] === 0) {
+            dominators.push(NO_NODE);
+            continue;
+        }
+
+        for (let j = 1; j < set.length; j++) {
+            if (dominatorSets[set[j]].length > dominatorSets[immediate].length) {
+                immediate = set[j];
             }
         }
 
-        return immediate;
-    });
+        dominators.push(immediate);
+    }
+
+    return dominators;
+}
+
+// A random graph; an even one starts with a chain of nodes with a single strong successor each, as the root
+// of a snapshot often does, which bounds the semidominators of the nodes after it. Nodes have self sizes, holders of
+// their own (the root and a third of other nodes), groups of their own (a fifth of nodes of an inherited group 1,
+// a fifth of another group 2) and keys of three values, so chains of a key are common
+function randomGraph(random: (max: number) => number, graph: number) {
+    const nodeCount = 4 + random(40);
+    const chainLength = graph % 2 === 0
+        ? 1 + random(3)
+        : 0;
+    const targets: number[][] = [];
+    const weak: [number, number][] = [];
+    const selfSizes: number[] = [];
+    const ownHolders: number[] = [];
+    const ownGroups: number[] = [];
+    const keys: number[] = [];
+
+    for (let i = 0; i < chainLength; i++) {
+        targets.push([i + 1]);
+
+        // a weak edge leaves the chain a chain of strong edges
+        if (random(2) === 0) {
+            targets[i].push(random(nodeCount));
+            weak.push([i, targets[i][1]]);
+        }
+    }
+
+    for (let i = chainLength; i < nodeCount; i++) {
+        const edgeCount = random(4);
+
+        targets.push([]);
+
+        for (let j = 0; j < edgeCount; j++) {
+            const target = random(nodeCount);
+
+            targets[i].push(target);
+
+            if (random(5) === 0) {
+                weak.push([i, target]);
+            }
+        }
+    }
+
+    for (let i = 0; i < nodeCount; i++) {
+        selfSizes.push(1 + random(100));
+    }
+
+    for (let i = 0; i < nodeCount; i++) {
+        const held = i === 0 || random(3) === 0;
+        const holder = held
+            ? i + 1
+            : UNHELD;
+
+        ownHolders.push(holder);
+    }
+
+    for (let i = 0; i < nodeCount; i++) {
+        let group = 0;
+
+        if (random(5) === 0) {
+            group |= 1;
+        }
+
+        if (random(5) === 0) {
+            group |= 2;
+        }
+
+        ownGroups.push(group);
+    }
+
+    for (let i = 0; i < nodeCount; i++) {
+        keys.push(random(3));
+    }
+
+    return {
+        name: `graph ${graph}`,
+        ...createGraph(targets, weak),
+        targets,
+        selfSizes,
+        ownHolders,
+        ownGroups,
+        keys
+    };
+}
+
+type RandomGraph = ReturnType<typeof randomGraph>;
+
+function randomGraphs() {
+    const random = sequence(7);
+    const graphs: RandomGraph[] = [];
+
+    for (let graph = 0; graph < 60; graph++) {
+        graphs.push(randomGraph(random, graph));
+    }
+
+    return graphs;
+}
+
+// The values a graph's nodes inherit along their dominators, before inheriting
+function inheritedValuesOf(graph: RandomGraph) {
+    return {
+        holders: new Uint32Array(graph.ownHolders),
+        unheld: UNHELD,
+        groups: new Uint8Array(graph.ownGroups),
+        inheritedGroup: 1,
+        keys: graph.keys,
+        paths: new KeyPaths(graph.keys[0]),
+        nodePaths: new Uint32Array(graph.targets.length).fill(NO_PATH)
+    };
+}
+
+// The keys of a node's path from the root, or null for a node without a path
+function pathKeys(values: ReturnType<typeof inheritedValuesOf>, node: number) {
+    const { paths, nodePaths } = values;
+    const keys: number[] = [];
+
+    if (nodePaths[node] === NO_PATH) {
+        return null;
+    }
+
+    for (let path = nodePaths[node]; path !== 0; path = paths.parents[path]) {
+        keys.unshift(paths.keys[path]);
+    }
+
+    return [paths.keys[0], ...keys];
 }
 
 test('first edges of nodes and retainers of nodes in the order of their owners', () => {
@@ -102,7 +251,9 @@ test('first edges of nodes and retainers of nodes in the order of their owners',
     assert.deepEqual(firstEdges, new Uint32Array([0, 2, 3, 5, 5]));
     assert.deepEqual(firstRetainers, new Uint32Array([0, 1, 3, 5, 5]));
     assert.deepEqual(retainerEdges, new Uint32Array([4, 0, 3, 1, 2]));
-    assert.deepEqual([0, 1, 2, 3, 4].map(edge => edgeOwner(firstEdges, edge)), [0, 0, 1, 2, 2]);
+    const owner = (edge: number) => edgeOwner(firstEdges, edge);
+
+    assert.deepEqual([0, 1, 2, 3, 4].map(owner), [0, 0, 1, 2, 2]);
 });
 
 // 0 → 1, 2; 1, 2 → 3 (a diamond); 3 → 4; 0 ⇢ 5 weak, 4 → 5; 6 out of reach holds 4
@@ -122,151 +273,79 @@ test('the dominator tree takes strong edges, nodes out of reach retain themselve
     );
 });
 
-// Random graphs, half of them starting with a chain of nodes with a single strong successor each, as the root
-// of a snapshot often does, which bounds the semidominators of the nodes after it. Holders and groups of nodes come
-// with the dominators, or are inherited by given dominators
-test('the dominator tree of random graphs is the one by definition', () => {
-    const random = sequence(7);
+test('the dominator tree of random graphs is the one by definition, a node retains the nodes it dominates', () => {
+    const graphs = randomGraphs();
 
-    for (let graph = 0; graph < 60; graph++) {
-        const nodeCount = 4 + random(40);
-        const chainLength = graph % 2 === 0
-            ? 1 + random(3)
-            : 0;
-        const targets: number[][] = [];
-        const weak: [number, number][] = [];
-
-        for (let i = 0; i < chainLength; i++) {
-            targets.push([i + 1]);
-
-            // a weak edge leaves the chain a chain of strong edges
-            if (random(2) === 0) {
-                targets[i].push(random(nodeCount));
-                weak.push([i, targets[i][1]]);
-            }
-        }
-
-        for (let i = chainLength; i < nodeCount; i++) {
-            const edgeCount = random(4);
-
-            targets.push([]);
-
-            for (let j = 0; j < edgeCount; j++) {
-                const target = random(nodeCount);
-
-                targets[i].push(target);
-
-                if (random(5) === 0) {
-                    weak.push([i, target]);
-                }
-            }
-        }
-
-        const { firstEdges, toNodes, edgeTypes } = createGraph(targets, weak);
-        const selfSizes = targets.map(() => 1 + random(100));
-        // the root and a third of other nodes are held by themselves, the others by their dominators; a fifth
-        // of nodes are of an inherited group (1), a fifth of another group (2)
-        const ownHolders = targets.map((_, node) => node === 0 || random(3) === 0
-            ? node + 1
-            : UNHELD
-        );
-        const ownGroups = targets.map(() => (random(5) === 0 ? 1 : 0) | (random(5) === 0 ? 2 : 0));
-        // keys of nodes of three values, so chains of a key are common
-        const keys = targets.map(() => random(3));
-        const inheritedValues = () => ({
-            holders: new Uint32Array(ownHolders),
-            unheld: UNHELD,
-            groups: new Uint8Array(ownGroups),
-            inheritedGroup: 1,
-            keys,
-            paths: new KeyPaths(keys[0]),
-            nodePaths: new Uint32Array(nodeCount).fill(NO_PATH)
-        });
-        // a path as its keys from the root
-        const pathKeys = (values: ReturnType<typeof inheritedValues>, node: number) => {
-            const result: number[] = [];
-
-            if (values.nodePaths[node] === NO_PATH) {
-                return null;
-            }
-
-            for (let path = values.nodePaths[node]; path !== 0; path = values.paths.parents[path]) {
-                result.unshift(values.paths.keys[path]);
-            }
-
-            return [values.paths.keys[0], ...result];
-        };
-        const inherited = inheritedValues();
-        const { dominators, retainedSizes } = computeDominatorTree(
-            firstEdges,
-            toNodes,
-            edgeTypes,
-            WEAK,
-            selfSizes,
-            inherited
-        );
+    for (let i = 0; i < graphs.length; i++) {
+        const { name, targets, firstEdges, toNodes, edgeTypes, selfSizes } = graphs[i];
+        const nodeCount = targets.length;
+        const { dominators, retainedSizes } = computeDominatorTree(firstEdges, toNodes, edgeTypes, WEAK, selfSizes);
         const expected = dominatorsByDefinition(targets, edgeTypes, firstEdges);
-        const byGivenDominators = inheritedValues();
+        const expectedRetained = new Float64Array(nodeCount);
 
-        assert.deepEqual(Array.from(dominators), expected, `graph ${graph}`);
-
-        // a node's holder is the holder of its nearest held dominator, itself included; it's of the inherited group
-        // when a dominator is, and keeps the other group of its own; its path is the keys of its dominators and its
-        // own, a key repeated in a row once
-        for (let i = 0; i < nodeCount; i++) {
-            let holder = i;
-            let group = ownGroups[i];
-            const path: number[] = [];
-
-            for (let node = i; node !== NO_NODE; node = expected[node]) {
-                if (path[0] !== keys[node]) {
-                    path.unshift(keys[node]);
-                }
+        // every node adds its self size to itself and to each of its dominators
+        for (let j = 0; j < nodeCount; j++) {
+            for (let node = j; node !== NO_NODE; node = expected[node]) {
+                expectedRetained[node] += selfSizes[j];
             }
+        }
 
-            assert.deepEqual(
-                pathKeys(inherited, i),
-                i === 0 || expected[i] !== NO_NODE ? path : null,
-                `graph ${graph}, path of node ${i}`
-            );
+        assert.deepEqual(Array.from(dominators), expected, name);
+        assert.deepEqual(retainedSizes, expectedRetained, name);
+    }
+});
+
+// A node's holder is the holder of its nearest held dominator, itself included; it's of the inherited group when
+// a dominator is, and keeps the other group of its own; its path is the keys of its dominators and its own, a key
+// repeated in a row once. Values are inherited as the dominator tree is computed, or by given dominators
+test('holders, groups and paths of nodes of random graphs are inherited along their dominators', () => {
+    const graphs = randomGraphs();
+
+    for (let i = 0; i < graphs.length; i++) {
+        const graph = graphs[i];
+        const { name, targets, firstEdges, toNodes, edgeTypes, selfSizes, ownHolders, ownGroups, keys } = graph;
+        const inherited = inheritedValuesOf(graph);
+        const byGivenDominators = inheritedValuesOf(graph);
+        const { dominators } = computeDominatorTree(firstEdges, toNodes, edgeTypes, WEAK, selfSizes, inherited);
+        const expected = dominatorsByDefinition(targets, edgeTypes, firstEdges);
+
+        inheritValues(dominators, byGivenDominators);
+
+        for (let node = 0; node < targets.length; node++) {
+            const reached = node === 0 || expected[node] !== NO_NODE;
+            let holder = node;
+            let group = ownGroups[node];
+            let path: number[] | null = null;
 
             while (ownHolders[holder] === UNHELD && expected[holder] !== NO_NODE) {
                 holder = expected[holder];
             }
 
-            for (let node = expected[i]; node !== NO_NODE; node = expected[node]) {
-                group |= ownGroups[node] & 1;
+            for (let dominator = expected[node]; dominator !== NO_NODE; dominator = expected[dominator]) {
+                group |= ownGroups[dominator] & 1;
             }
 
-            assert.equal(inherited.holders[i], ownHolders[holder], `graph ${graph}, holder of node ${i}`);
-            assert.equal(inherited.groups[i], group, `graph ${graph}, groups of node ${i}`);
-        }
+            if (reached) {
+                path = [];
 
-        inheritValues(dominators, byGivenDominators);
-        assert.deepEqual(byGivenDominators.holders, inherited.holders, `graph ${graph}, holders by given dominators`);
-        assert.deepEqual(byGivenDominators.groups, inherited.groups, `graph ${graph}, groups by given dominators`);
-
-        for (let i = 0; i < nodeCount; i++) {
-            assert.deepEqual(pathKeys(byGivenDominators, i), pathKeys(inherited, i), `graph ${graph}, path of node ${i} by given dominators`);
-        }
-
-        // a node's retained size is the self sizes of the nodes it dominates, itself included
-        for (let i = 0; i < nodeCount; i++) {
-            let retained = 0;
-
-            for (let j = 0; j < nodeCount; j++) {
-                let dominator = j;
-
-                while (dominator !== NO_NODE && dominator !== i) {
-                    dominator = expected[dominator];
-                }
-
-                if (dominator === i) {
-                    retained += selfSizes[j];
+                for (let pathNode = node; pathNode !== NO_NODE; pathNode = expected[pathNode]) {
+                    if (path[0] !== keys[pathNode]) {
+                        path.unshift(keys[pathNode]);
+                    }
                 }
             }
 
-            assert.equal(retainedSizes[i], retained, `graph ${graph}, node ${i}`);
+            assert.equal(inherited.holders[node], ownHolders[holder], `${name}, holder of node ${node}`);
+            assert.equal(inherited.groups[node], group, `${name}, groups of node ${node}`);
+            assert.deepEqual(pathKeys(inherited, node), path, `${name}, path of node ${node}`);
+            assert.deepEqual(
+                pathKeys(byGivenDominators, node),
+                path,
+                `${name}, path of node ${node} by given dominators`
+            );
         }
+
+        assert.deepEqual(byGivenDominators.holders, inherited.holders, `${name}, holders by given dominators`);
+        assert.deepEqual(byGivenDominators.groups, inherited.groups, `${name}, groups by given dominators`);
     }
 });

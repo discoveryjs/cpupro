@@ -3,6 +3,7 @@ import { getHeapSnapshot } from 'node:v8';
 import { test } from 'vitest';
 import { decode, type HeapSnapshotTable, type V8HeapSnapshot } from './heap-snapshot.js';
 import { SLICE_SIZE } from './heap-snapshot.compute.js';
+import { heapSnapshotEdgeTypes, heapSnapshotNodeTypes } from '../../../test/fixtures/heap-snapshot.js';
 
 type JsonSnapshot = Record<string, unknown> & {
     snapshot: V8HeapSnapshot['snapshot'];
@@ -20,8 +21,6 @@ const sectionFields: Record<string, string> = {
     scope_context_vars: 'scope_context_var_fields',
     scope_uses: 'scope_use_fields'
 };
-const nodeTypes = ['hidden', 'array', 'string', 'object', 'code', 'closure', 'regexp', 'number', 'native', 'synthetic', 'concatenated string', 'sliced string', 'symbol', 'bigint', 'object shape'];
-const edgeTypes = ['context', 'element', 'property', 'internal', 'hidden', 'shortcut', 'weak'];
 
 // A snapshot of a root with two objects: the root holds both, the first holds the second by a weak edge
 function currentLayout(): JsonSnapshot {
@@ -29,11 +28,17 @@ function currentLayout(): JsonSnapshot {
         snapshot: {
             meta: {
                 node_fields: ['type', 'name', 'id', 'self_size', 'edge_count', 'detachedness'],
-                node_types: [nodeTypes, 'string', 'number', 'number', 'number', 'number'],
+                node_types: [heapSnapshotNodeTypes, 'string', 'number', 'number', 'number', 'number'],
                 edge_fields: ['type', 'name_or_index', 'to_node'],
-                edge_types: [edgeTypes, 'string_or_number', 'node'],
+                edge_types: [heapSnapshotEdgeTypes, 'string_or_number', 'node'],
                 location_fields: ['object_index', 'script_id', 'script_object_index', 'line', 'column'],
-                scope_fields: ['script_node_index', 'scope_id', 'depth', 'scope_context_vars_count', 'scope_uses_count'],
+                scope_fields: [
+                    'script_node_index',
+                    'scope_id',
+                    'depth',
+                    'scope_context_vars_count',
+                    'scope_uses_count'
+                ],
                 scope_context_var_fields: ['name'],
                 scope_use_fields: ['declaring_scope_id', 'slot_index']
             },
@@ -70,9 +75,9 @@ function trackingLayout(): JsonSnapshot {
         snapshot: {
             meta: {
                 node_fields: ['type', 'name', 'id', 'self_size', 'edge_count', 'trace_node_id', 'detachedness'],
-                node_types: [nodeTypes, 'string', 'number', 'number', 'number', 'number', 'number'],
+                node_types: [heapSnapshotNodeTypes, 'string', 'number', 'number', 'number', 'number', 'number'],
                 edge_fields: ['type', 'name_or_index', 'to_node'],
-                edge_types: [edgeTypes, 'string_or_number', 'node'],
+                edge_types: [heapSnapshotEdgeTypes, 'string_or_number', 'node'],
                 trace_function_info_fields: ['function_id', 'name', 'script_name', 'script_id', 'line', 'column'],
                 trace_node_fields: ['id', 'function_info_index', 'count', 'size', 'children'],
                 sample_fields: ['timestamp_us', 'last_assigned_id'],
@@ -99,9 +104,17 @@ function trackingLayout(): JsonSnapshot {
 
 // V8's form: sections in order, each after a new line
 function serialize(snapshot: Record<string, unknown>) {
-    return '{' + Object.entries(snapshot)
-        .map(([name, value]) => JSON.stringify(name) + ':' + JSON.stringify(value))
-        .join(',\n') + '}';
+    const sections: string[] = [];
+
+    for (const [name, value] of Object.entries(snapshot)) {
+        sections.push(JSON.stringify(name) + ':' + JSON.stringify(value));
+    }
+
+    return '{' + sections.join(',\n') + '}';
+}
+
+function snapshotBytes(snapshot: Record<string, unknown>) {
+    return new TextEncoder().encode(serialize(snapshot));
 }
 
 async function decodeBytes(bytes: Uint8Array, chunkSize: number) {
@@ -115,27 +128,26 @@ async function decodeBytes(bytes: Uint8Array, chunkSize: number) {
 }
 
 // Every section of numbers described by the meta has the values of the JSON in columns by field, a node field
-// the index of the node; the strings and other sections are as in the JSON
+// the index of the node; the strings and other sections are as in the JSON. Columns are compared by values: their
+// types are the decoder's choice
 function assertDecoded(decoded: V8HeapSnapshot, json: JsonSnapshot) {
     const meta = json.snapshot.meta;
     const fieldTypes: Record<string, (string | string[])[]> = {
         nodes: meta.node_types,
         edges: meta.edge_types
     };
+    const decodedString = (_: unknown, index: number) => decoded.strings.get(index);
 
     assert.deepEqual(decoded.snapshot, json.snapshot);
     assert.deepEqual(decoded.strings.values, json.strings);
-    assert.deepEqual(
-        Array.from({ length: decoded.strings.length }, (_, index) => decoded.strings.get(index)),
-        json.strings
-    );
+    assert.deepEqual(Array.from({ length: decoded.strings.length }, decodedString), json.strings);
 
     for (const name of Object.keys(json)) {
-        const fields = meta[sectionFields[name]] as string[] | undefined;
-
         if (name === 'snapshot' || name === 'strings') {
             continue;
         }
+
+        const fields = meta[sectionFields[name]] as string[] | undefined;
 
         if (fields === undefined) {
             assert.deepEqual(decoded[name], json[name], name);
@@ -145,35 +157,39 @@ function assertDecoded(decoded: V8HeapSnapshot, json: JsonSnapshot) {
         const types = fieldTypes[name] ?? [];
         const table = decoded[name] as HeapSnapshotTable;
         const values = json[name] as number[];
+        const rowCount = values.length / fields.length;
 
-        assert.equal(table.length, values.length / fields.length, name);
+        assert.equal(table.length, rowCount, name);
 
         for (let i = 0; i < fields.length; i++) {
             const divisor = types[i] === 'node' ? meta.node_fields.length : 1;
-            const expected: number[] = [];
+            const expected = new Float64Array(rowCount);
 
-            for (let j = i; j < values.length; j += fields.length) {
-                expected.push(values[j] / divisor);
+            for (let j = 0; j < rowCount; j++) {
+                expected[j] = values[j * fields.length + i] / divisor;
             }
 
-            assert.deepEqual(Array.from(table.columns[fields[i]]), expected, `${name}.${fields[i]}`);
+            assert.deepEqual(Float64Array.from(table.columns[fields[i]]), expected, `${name}.${fields[i]}`);
         }
     }
 }
 
-test('sections of several V8 layouts decode in chunks of any size', async () => {
-    for (const json of [currentLayout(), trackingLayout()]) {
-        const bytes = new TextEncoder().encode(serialize(json));
+test.each([
+    { name: 'the current layout', layout: currentLayout },
+    { name: 'the layout of allocation tracking', layout: trackingLayout }
+])('sections of $name decode in chunks of any size', async row => {
+    const json = row.layout();
+    const bytes = snapshotBytes(json);
+    const chunkSizes = [1, 2, 3, 5, 8, 13, bytes.length];
 
-        for (const chunkSize of [1, 2, 3, 5, 8, 13, bytes.length]) {
-            assertDecoded(await decodeBytes(bytes, chunkSize), json);
-        }
+    for (let i = 0; i < chunkSizes.length; i++) {
+        assertDecoded(await decodeBytes(bytes, chunkSizes[i]), json);
     }
 });
 
 test('values out of u32 range make Float64Array columns, enumerations take bytes', async () => {
-    const decoded = await decodeBytes(new TextEncoder().encode(serialize(currentLayout())), 7);
-    const tracking = await decodeBytes(new TextEncoder().encode(serialize(trackingLayout())), 7);
+    const decoded = await decodeBytes(snapshotBytes(currentLayout()), 7);
+    const tracking = await decodeBytes(snapshotBytes(trackingLayout()), 7);
 
     assert.deepEqual(decoded.nodes.columns.self_size, new Float64Array([0, 32, 5000000000]));
     assert.deepEqual(decoded.nodes.columns.type, new Uint8Array([9, 3, 3]));
@@ -203,7 +219,7 @@ test('a section longer than a slice of the scan', async () => {
     json.edges = [];
     json.snapshot.edge_count = 0;
 
-    const bytes = new TextEncoder().encode(serialize(json));
+    const bytes = snapshotBytes(json);
 
     assertDecoded(await decodeBytes(bytes, bytes.length), json);
     assertDecoded(await decodeBytes(bytes, 100003), json);
@@ -223,11 +239,11 @@ test('a snapshot of the running V8 matches its JSON', async () => {
 });
 
 test('an incomplete snapshot is rejected', async () => {
-    const bytes = new TextEncoder().encode(serialize(currentLayout()));
+    const bytes = snapshotBytes(currentLayout());
 
     await assert.rejects(decodeBytes(bytes.subarray(0, bytes.length - 1), 16), /incomplete/);
     await assert.rejects(
-        decodeBytes(new TextEncoder().encode(serialize({ ...currentLayout(), edges: [2, 4, 6] })), 16),
+        decodeBytes(snapshotBytes({ ...currentLayout(), edges: [2, 4, 6] }), 16),
         /"edges" has 3 values/
     );
 });
