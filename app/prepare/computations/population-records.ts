@@ -189,6 +189,30 @@ export class PopulationRecords {
         return count;
     }
 
+    // Count and total of the records of a part whose sample and event class are accepted
+    sumPart(part: number, sampleAccepts: Uint8Array, classAccepts: Uint8Array) {
+        const { partRecords, blockSize } = this;
+        const first = partRecords[part];
+        const end = partRecords[part + 1];
+        // A part's records are in one block
+        const blockStart = Math.floor(first / blockSize) * blockSize;
+        const { samples, classes, weights, counts } = this.blocks[blockStart / blockSize];
+        let count = 0;
+        let total = 0;
+
+        for (let i = first - blockStart; i < end - blockStart; i++) {
+            if ((sampleAccepts[samples[i]] & classAccepts[classes[i]]) === 1) {
+                count += counts[i];
+                total += weights[i];
+            }
+        }
+
+        return {
+            count,
+            total
+        };
+    }
+
     // Event acceptance over these values is constant within an event class
     classifies(values: EventValues) {
         const { classes } = this;

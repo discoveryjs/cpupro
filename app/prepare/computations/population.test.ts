@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test, vi } from 'vitest';
 import { Population, PopulationFiltered } from './population.js';
+import { defineEventClassIds } from './population-filter.js';
 import { trackReads } from '../../../test/helpers/read-tracker.js';
 
 afterEach(() => {
@@ -46,6 +47,85 @@ describe('Population', () => {
 });
 
 describe('PopulationFiltered', () => {
+    test('interval totals sum accepted events from records of parts and events of their pieces', () => {
+        const eventCount = 5000;
+        const random = (seed: number) => () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32;
+        const next = random(7);
+        const kinds = Uint8Array.from({ length: eventCount }, () => Math.floor(next() * 3));
+        const classes = defineEventClassIds({
+            keys: kinds,
+            keyClasses: Uint8Array.of(0, 1, 2),
+            events: Uint32Array.from([0, 1, 2].map(kind => kinds.indexOf(kind))),
+            values: new Set([kinds])
+        });
+        const samples = Uint32Array.from({ length: eventCount }, (_, i) => Math.floor(i / 7) % 50);
+        const values = Uint32Array.from({ length: eventCount }, () => next() < 0.1 ? 0 : 1 + Math.floor(next() * 100));
+        const population = new Population(samples, values, 50, undefined, classes);
+        const viewport = new PopulationFiltered(population);
+        const filtered = new PopulationFiltered(viewport);
+        const sampleMask = Uint8Array.from({ length: 50 }, (_, sample) => sample % 3 === 0 ? 0 : 1);
+        // Short and long intervals, nested and overlapping ones, at and between the bounds of parts
+        const { partEvents } = population.records;
+        const intervals = [
+            [0, 0], [0, 1], [2, 3], [700, 701], [0, eventCount], [1, eventCount - 1], [2500, 2503], [4998, eventCount],
+            [100, 4000], [150, 3000], [partEvents[3], partEvents[40]], [partEvents[3] + 1, partEvents[40] - 1],
+            [0, partEvents[10]], [partEvents[10], eventCount]
+        ];
+        const starts = Uint32Array.from(intervals, interval => interval[0]);
+        const ends = Uint32Array.from(intervals, interval => interval[1]);
+        const verify = (mask: Uint8Array | null) => {
+            const totals = filtered.intervalTotals(starts, ends, mask);
+            const destinations = filtered.samples;
+            const covered = filtered.values;
+            const cuts = new Map(filtered.boundaryCuts.map(cut => [cut.index, cut.value]));
+
+            for (let i = 0; i < intervals.length; i++) {
+                let count = 0;
+                let total = 0;
+
+                for (let event = starts[i]; event < ends[i]; event++) {
+                    const sample = destinations[event];
+                    const cut = cuts.get(event) ?? 0;
+
+                    if (covered[event] !== 0 && sample !== filtered.sinkId && (mask === null || mask[sample] === 1)) {
+                        count += cut === values[event] ? 0 : 1;
+                        total += covered[event] - cut;
+                    }
+                }
+
+                assert.equal(totals.samplesCount[i], count, `count of ${intervals[i]}`);
+                assert.equal(totals.samplesTotal[i], total, `total of ${intervals[i]}`);
+            }
+        };
+
+        verify(null);
+        verify(sampleMask);
+
+        // A range holding the end of a part and the start of the next one
+        const partPosition = population.cumulative[partEvents[10]];
+
+        filtered.setRanges([{ start: partPosition - 1.5, end: partPosition + 1.5 }]);
+        verify(null);
+        filtered.resetRange();
+
+        // Acceptance by classes (records of parts), by samples, and with ranges cutting edge events
+        filtered.filter.set({ key: 'kinds', domain: 'event', size: eventCount, values: kinds, accepts: Uint8Array.of(1, 0, 1) });
+        verify(null);
+        verify(sampleMask);
+        viewport.filter.set({ key: 'samples', domain: 'sample', size: 50, accepts: sampleMask.map(accepted => 1 - accepted) });
+        verify(sampleMask);
+        filtered.setRanges([{ start: 1000.5, end: 30000.5 }, { start: 100000.25, end: 200000.75 }]);
+        verify(null);
+        verify(sampleMask);
+
+        // A filter over values that classes don't keep reads compiled destinations
+        filtered.filter.set({ key: 'events', domain: 'event', size: eventCount, accepts: Uint8Array.from({ length: eventCount }, (_, i) => i % 5 === 0 ? 0 : 1) });
+        verify(null);
+        verify(sampleMask);
+        filtered.destroy();
+        viewport.destroy();
+    });
+
     test('attribute aggregation skips gaps and counts shared boundary events once', () => {
         const population = new Population(new Uint32Array(100_000), new Uint32Array(100_000).fill(10));
         const filtered = new PopulationFiltered(population);

@@ -2,6 +2,7 @@ import { Observer, exposeGetters, lowerBound } from './misc.js';
 import { accumulateSampleMetrics } from './population.compute.js';
 import { PopulationFilter, singleEventClass, type EventAcceptance, type EventClasses } from './population-filter.js';
 import { PopulationRecords, type RecordSums } from './population-records.js';
+import { IntervalSums, type SampleClassAcceptance } from './population-intervals.js';
 import { normalizeRanges, intersectRanges, equalRanges, type RangeSet } from './coordinates.js';
 
 export class Population extends Observer {
@@ -157,6 +158,8 @@ export class PopulationFiltered extends Observer {
     #acceptance: RecordsAcceptance | null = null;
     // Sums of whole covered parts when metrics come from records
     #recordSums: RecordSums | null = null;
+    // Sums of accepted events over intervals under a mask of samples, of the last read
+    #intervalSums: { sampleMask: Uint8Array | null; sums: IntervalSums } | null = null;
     // Destinations and values of events, allocated when compiled
     #samples: Uint32Array | null = null;
     #values: Uint32Array | null = null;
@@ -368,28 +371,48 @@ export class PopulationFiltered extends Observer {
         return metrics;
     }
 
-    // Sums of the events of intervals [starts[i], ends[i]) in index order by the group of every interval, reading
-    // their events only; values are of covered events, whose boundary cuts are subtracted
+    // Sums of the events of intervals [starts[i], ends[i]) by the group of every interval; values are of covered
+    // events, whose boundary cuts are subtracted
     aggregateIntervals(starts: Uint32Array, ends: Uint32Array, groups: Uint32Array, groupCount: number) {
-        const { samples, values, sinkId } = this;
-        const metrics = aggregateIntervals(this, starts, ends, groups, groupCount);
-        const cuts = this.#boundaryCuts;
+        const intervals = this.intervalTotals(starts, ends);
+        const samplesCount = new Uint32Array(groupCount);
+        const samplesTotal = new Float64Array(groupCount);
 
-        for (let i = 0; i < cuts.length; i++) {
-            const { index, value } = cuts[i];
-            const interval = lowerBound(starts, index, true) - 1;
+        for (let i = 0; i < starts.length; i++) {
+            const group = groups[i];
 
-            if (interval >= 0 && index < ends[interval] && samples[index] !== sinkId) {
-                const group = groups[interval];
-
-                metrics.samplesTotal[group] -= value;
-                if (value === values[index]) {
-                    metrics.samplesCount[group]--;
-                }
-            }
+            samplesCount[group] += intervals.samplesCount[i];
+            samplesTotal[group] += intervals.samplesTotal[i];
         }
 
-        return metrics;
+        return {
+            samplesCount,
+            samplesTotal
+        };
+    }
+
+    // Counts and totals of the accepted events of each of intervals [starts[i], ends[i]) of events, which may
+    // overlap, of the events whose samples a mask takes as well when given; values are of covered events, whose
+    // boundary cuts are subtracted. Sums of parts of events are kept until the destinations, the ranges or the mask
+    // change (see IntervalSums)
+    intervalTotals(starts: Uint32Array, ends: Uint32Array, sampleMask: Uint8Array | null = null) {
+        let kept = this.#intervalSums;
+
+        if (kept === null || kept.sampleMask !== sampleMask) {
+            kept = {
+                sampleMask,
+                sums: new IntervalSums(
+                    this.#records,
+                    this.#sampleClassAcceptance(sampleMask),
+                    this.population.values,
+                    this.#coverage,
+                    this.#boundaryCuts
+                )
+            };
+            this.#intervalSums = kept;
+        }
+
+        return kept.sums.totals(starts, ends);
     }
 
     // Number of events of intervals with a nonzero value that the filters of the population and its sources accept;
@@ -488,6 +511,7 @@ export class PopulationFiltered extends Observer {
         this.#acceptanceStale = true;
         this.#metricsStale = true;
         this.#recordSums = null;
+        this.#intervalSums = null;
     }
 
     // Coverage and boundary cuts of the ranges intersected with the source ones
@@ -651,6 +675,36 @@ export class PopulationFiltered extends Observer {
                 counts[target]--;
             }
         }
+    }
+
+    // Acceptance of events by their samples and classes, and by a mask of samples when given: the samples of base
+    // events where acceptance is constant within event classes, compiled destinations otherwise, a rejected event
+    // going to the sink, which no mask takes
+    #sampleClassAcceptance(sampleMask: Uint8Array | null): SampleClassAcceptance {
+        const acceptance = this.#recordsAcceptance();
+        const masked = (accepts: Uint8Array) => sampleMask !== null
+            ? accepts.map((accepted, sample) => accepted & sampleMask[sample])
+            : accepts;
+
+        if (acceptance !== null) {
+            return {
+                samples: this.population.samples,
+                sampleAccepts: masked(acceptance.sampleAccepts),
+                classAccepts: acceptance.classAccepts,
+                byRecords: true
+            };
+        }
+
+        const sampleAccepts = new Uint8Array(this.sinkId + 1).fill(1);
+
+        sampleAccepts[this.sinkId] = 0;
+
+        return {
+            samples: this.samples,
+            sampleAccepts: masked(sampleAccepts),
+            classAccepts: new Uint8Array(this.#records.classes.events.length).fill(1),
+            byRecords: false
+        };
     }
 
     // Acceptance of samples and event classes by this population and its sources, when metrics can come from
