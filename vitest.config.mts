@@ -5,6 +5,11 @@ import { defineConfig } from 'vitest/config';
 import { compileWat } from './scripts/wat-compile.mjs';
 
 const useUsage = process.env.CPUPRO_TEST_FULL_DICTIONARY !== '1';
+// V8 13.6 of Node 24 crashes in GC now and then on a garbage slot of the baseline prologue frame
+// (nodejs/node#62393, fixed by V8 0b94a9fd, which Node 25 has); NODE_OPTIONS rejects the flag. Drop it once tests
+// no longer run on Node below 25
+const nodeMajor = Number(process.versions.node.split('.')[0]);
+const execArgv = nodeMajor < 25 ? ['--no-sparkplug'] : [];
 
 export default defineConfig({
     plugins: [{
@@ -40,6 +45,7 @@ export default defineConfig({
         environment: 'node',
         globals: false,
         setupFiles: ['./test/setup/node.ts', './test/setup/assert.ts'],
+        execArgv,
         include: ['app/**/*.test.{js,ts,mts}', 'lib/**/*.test.{js,ts,mts}', 'test/**/*.test.{js,ts,mts}'],
         projects: [false, true].map(useWasm => ({
             extends: true,
