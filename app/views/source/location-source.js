@@ -21,7 +21,7 @@ discovery.view.define('location-source', {
         $postlude: 64;
         $sourceSliceStart: $scriptOffset - $sourceSliceStartRaw | $ < $prelude ? $sourceSliceStartRaw : $scriptOffset - $prelude;
         $sourceSliceEnd: $sourceSliceEndRaw - $scriptOffset | $ < $postlude ? $sourceSliceEndRaw : $scriptOffset + $postlude;
-        $lineNum: $source.slice(0, $scriptOffset).match(/\\r\\n?|\\n/g).size();
+        $lineNum: $hasSource ? $scriptOffset.offsetToLineColumn(callFrame).line : 0;
 
         $selfValueTooltipView: $line | type = 'memline' and lineAttribute('allocationType') and lineAttribute('allocationLifespan')
             ? 'allocation-samples-matrix:values.allocationsMatrix(metrics, value.entry).sort(total.sum or 0 desc)';
