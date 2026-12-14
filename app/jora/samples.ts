@@ -2,9 +2,11 @@ import { ProfileLine, ProfileLineType, type CompilationOwners, type LineTreeDime
 import type { CpuProNode } from '../prepare/types.js';
 import { resolveScopeProfileLine, resolveScopeProfileLineBreakdown, resolveScopeViewport } from './profile.js';
 import { binningRange } from './viewport.js';
+import { createUint32Progression } from '../prepare/misc/utils.js';
 import type { Population, PopulationFiltered } from '../prepare/computations/population.js';
-import { lowerBound } from '../prepare/computations/misc.js';
-import { aggregateAttributes, aggregateOwnerAttributes } from '../prepare/lines/attribute-totals.js';
+import { aggregateAttributes, aggregateRunAttributes } from '../prepare/lines/attribute-totals.js';
+import { intervalRuns, lowerBound, type IntervalRuns } from '../prepare/computations/misc.js';
+import { timeIntervalEvents, type TimeInterval } from '../prepare/computations/line-mapping.js';
 
 export function sampleRange(cumulative: Float64Array, total: number, skip: number, sourceTotal: number) {
     const start = Math.max(0, -skip);
@@ -70,6 +72,16 @@ function countSamples(n: number, viewport: PopulationFiltered, total: number, co
     return bins;
 }
 
+// Runs of the events of a line within the innermost of events of time, a run by the index of its event in dict
+type EventRuns = IntervalRuns & {
+    dict: TimeInterval[];
+};
+
+// Outer events go first, so an event is met before those inside it starting with it
+function compareByTimeThenLongest(first: TimeInterval, second: TimeInterval) {
+    return first.tm - second.tm || second.duration - first.duration;
+}
+
 // Entries of a tuple of attributes (a cell of aggregateAttributes) by the names of the attributes, the entry of
 // the first attribute varying fastest
 function tupleEntries(attributes: ProfileLineAttribute[], tuple: number) {
@@ -102,16 +114,17 @@ export const methods = {
 
         return dict.map((entry, index) => ({ entry, count: samplesCount[index], size: samplesTotal[index] }));
     },
-    // Counts and totals of the allocations of a population by tuples of the entries of attributes, and by owner too
-    // when the compilation owners of the line are among the keys: a row per tuple with allocations, its entries by
-    // the names of the attributes apart from the fields of the row. Keys take one attribute at least, totals of owners
-    // alone are compilationOwnerTotals
-    allocationTupleTotals(keys: (ProfileLineAttribute | CompilationOwners)[], population: Population | PopulationFiltered) {
+    // Counts and totals of the allocations of a population by tuples of the entries of attributes, and by runs too
+    // when runs are among the keys: the compilation owners of the line (rows take the owner) or runs of events
+    // (see eventRuns; rows take the event), null for allocations of no run. A row per tuple with allocations, its
+    // entries by the names of the attributes apart from the fields of the row; keys take one attribute at least,
+    // totals of owners alone are compilationOwnerTotals
+    allocationTupleTotals(keys: (ProfileLineAttribute | CompilationOwners | EventRuns)[], population: Population | PopulationFiltered) {
         const attributes = keys.filter(key => 'keys' in key);
-        const owners = keys.find(key => 'subjects' in key) ?? null;
+        const runKey = keys.find(key => 'starts' in key) ?? null;
         const rows: Record<string, unknown>[] = [];
 
-        if (owners === null) {
+        if (runKey === null) {
             const { samplesCount, samplesTotal } = aggregateAttributes(population, attributes);
 
             for (let tuple = 0; tuple < samplesCount.length; tuple++) {
@@ -130,12 +143,28 @@ export const methods = {
             return rows;
         }
 
-        const cells = aggregateOwnerAttributes(population, owners, attributes);
+        // Owners are runs of compilation subjects, which rows take as owners; other runs are runs of events
+        let runs: IntervalRuns;
+        let runName: string;
+
+        if ('subjects' in runKey) {
+            runs = {
+                starts: runKey.starts,
+                ends: runKey.ends,
+                groups: runKey.subjects
+            };
+            runName = 'owner';
+        } else {
+            runs = runKey;
+            runName = 'event';
+        }
+
+        const cells = aggregateRunAttributes(population, runs, attributes);
 
         for (let i = 0; i < cells.tuples.length; i++) {
             const count = cells.samplesCount[i];
             const size = cells.samplesTotal[i];
-            const ownerIndex = cells.owners[i];
+            const group = cells.groups[i];
 
             // An event of a run wholly beyond the ranges leaves its cell empty
             if (count === 0 && size === 0) {
@@ -144,8 +173,8 @@ export const methods = {
 
             rows.push({
                 entries: tupleEntries(attributes, cells.tuples[i]),
-                owner: ownerIndex !== -1
-                    ? owners.dict[ownerIndex]
+                [runName]: group !== -1
+                    ? runKey.dict[group]
                     : null,
                 count,
                 size
@@ -153,6 +182,24 @@ export const methods = {
         }
 
         return rows;
+    },
+    // Runs of the events of a line within the innermost of events of time (user timings, tasks, GC, …): events with
+    // a duration by their starts, the longer first, so an event inside another one starting with it is innermost;
+    // a run takes the index of its event in dict. A key of allocationTupleTotals; null when the line's events
+    // aren't intervals in time
+    eventRuns(events: TimeInterval[], line: ProfileLine): EventRuns | null {
+        const hasDuration = (event: TimeInterval) => event.duration > 0;
+        const timed = events.filter(hasDuration).sort(compareByTimeThenLongest);
+        const intervals = timeIntervalEvents(timed, line);
+
+        if (intervals === null) {
+            return null;
+        }
+
+        return {
+            ...intervalRuns(intervals.starts, intervals.ends, createUint32Progression(timed.length)),
+            dict: timed
+        };
     },
     // Events of a population accepted within its ranges, including zero-weight events at positions in the ranges
     populationEventCount(population: PopulationFiltered) {

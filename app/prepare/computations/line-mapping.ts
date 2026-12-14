@@ -1,7 +1,7 @@
 import type { ProfileLine, ProfileLineMapping } from '../lines/types.js';
 import type { AllocationIdVector } from '../types.js';
 import { normalizeRanges, type RangeSet } from './coordinates.js';
-import { lowerBound } from './misc.js';
+import { lowerBound, lowerBoundFrom } from './misc.js';
 
 // Positions of a line's events on its own axis: their starts and the end of the last one. Populations of a line
 // share them, so the first one gives them, until the structure of lines decides who owns the positions of events
@@ -11,6 +11,72 @@ export function lineEventPositions(line: Pick<ProfileLine, 'breakdowns'>) {
     return {
         starts: cumulative,
         end: cumulativeEnd
+    };
+}
+
+// An interval of time of an event, [tm, tm + duration)
+export type TimeInterval = {
+    tm: number;
+    duration: number;
+};
+
+// Events of a line within intervals of time, an interval of events [starts[i], ends[i]) per interval of time: samples
+// of a line of time starting in the interval, allocations mapped to such samples. Null when the line isn't placed
+// in time or allocations map to samples out of order, so the allocations of samples aren't an interval
+export function timeIntervalEvents(intervals: readonly TimeInterval[], line: ProfileLine) {
+    const relation = line.kind === 'time'
+        ? null
+        : line.mappings.timeline ?? null;
+    const time = relation !== null
+        ? relation.line
+        : line;
+
+    if (time.kind !== 'time' || (relation !== null && !relation.nondecreasing)) {
+        return null;
+    }
+
+    const positions = lineEventPositions(time).starts;
+    const origin = time.axisStart + time.axisStartNoSamples;
+    const starts = new Uint32Array(intervals.length);
+    const ends = new Uint32Array(intervals.length);
+    let previous = -Infinity;
+    let previousStart = 0;
+
+    // PERF: Intervals in time order start at or after the start before them, and an interval ends at or after its
+    // start, so the searches go from there and read a few positions rather than search all samples
+    for (let i = 0; i < intervals.length; i++) {
+        const start = intervals[i].tm - origin;
+        const from = start >= previous
+            ? previousStart
+            : 0;
+
+        starts[i] = lowerBoundFrom(positions, start, from);
+        ends[i] = lowerBoundFrom(positions, start + intervals[i].duration, starts[i]);
+        previous = start;
+        previousStart = starts[i];
+    }
+
+    if (relation !== null) {
+        const mapping = relation._mapping;
+        let previousSample = 0;
+        let previousAllocation = 0;
+
+        // Allocations of samples in order are in order, as the mapping is nondecreasing
+        for (let i = 0; i < intervals.length; i++) {
+            const from = starts[i] >= previousSample
+                ? previousAllocation
+                : 0;
+
+            previousSample = starts[i];
+            starts[i] = lowerBoundFrom(mapping, starts[i], from);
+            ends[i] = lowerBoundFrom(mapping, ends[i], starts[i]);
+            previousAllocation = starts[i];
+        }
+    }
+
+    return {
+        starts,
+        ends
     };
 }
 

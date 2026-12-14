@@ -1,5 +1,5 @@
 import { allocTimespan, typeColor } from '../const.js';
-import { lowerBound } from '../computations/misc.js';
+import { intervalRuns, lowerBound } from '../computations/misc.js';
 import { asUint32Array } from '../misc/utils.js';
 import { allocationCodeTypes, allocationDictIndices } from './memline-attributes.compute.js';
 import type {
@@ -499,68 +499,26 @@ export function createMemlineCompilationAttributes(
     };
 }
 
-// Runs of the owners of allocations: records come by their starts, so the owner at an allocation is the last record
-// over it, the top of a stack of the records over the allocations swept so far
+// Runs of the owners of allocations: records come by their starts, so the owner at an allocation is the subject of
+// the innermost record over it
 function compilationOwners(
     compilations: CpuProCompilationRecord[],
     starts: Uint32Array, // per record: the range of its allocations
     ends: Uint32Array,
     dict: CpuProCompilationSubject[]
 ): Omit<CompilationOwners, 'values'> {
-    const runStarts: number[] = [];
-    const runEnds: number[] = [];
-    const runSubjects: number[] = [];
-    const stack: number[] = [];
-    let position = 0;
-    // Allocations from the position to an end are of the subject of a record, a run continues the run before it
-    const addRun = (end: number, record: number) => {
-        if (end <= position) {
-            return;
-        }
-
-        const subject = compilations[record].subject!.index;
-        const last = runEnds.length - 1;
-
-        if (last >= 0 && runEnds[last] === position && runSubjects[last] === subject) {
-            runEnds[last] = end;
-        } else {
-            runStarts.push(position);
-            runEnds.push(end);
-            runSubjects.push(subject);
-        }
-
-        position = end;
-    };
-    // Records over the allocations up to a position give their runs, those ending before it leave the stack
-    const sweep = (until: number) => {
-        while (stack.length > 0) {
-            const top = stack[stack.length - 1];
-
-            if (ends[top] > until) {
-                addRun(until, top);
-                break;
-            }
-
-            addRun(ends[top], top);
-            stack.pop();
-        }
-
-        position = Math.max(position, until);
-    };
+    const subjects = new Uint32Array(compilations.length);
 
     for (let i = 0; i < compilations.length; i++) {
-        if (ends[i] > starts[i]) {
-            sweep(starts[i]);
-            stack.push(i);
-        }
+        subjects[i] = compilations[i].subject!.index;
     }
 
-    sweep(Infinity);
+    const runs = intervalRuns(starts, ends, subjects);
 
     return {
-        starts: Uint32Array.from(runStarts),
-        ends: Uint32Array.from(runEnds),
-        subjects: Uint32Array.from(runSubjects),
+        starts: runs.starts,
+        ends: runs.ends,
+        subjects: runs.groups,
         dict
     };
 }

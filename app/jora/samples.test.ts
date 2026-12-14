@@ -199,3 +199,47 @@ test('tuple totals by owner take the events of the runs of owners, their cuts, a
         { entries: { allocationLifespan: 'long-lived' }, owner: null, count: 1, size: 4 }
     ]);
 });
+
+// Samples of the fixture's timeline start at 10, 20 and 30 and last 10; its allocations of 16, 32, 48 and 64 bytes map
+// to samples 0, 1, 1 and 2. The last event inside the second one takes its sample, the first one the others
+const outer = { tm: 10, duration: 30 };
+const inner = { tm: 20, duration: 10 };
+const innermost = { tm: 20, duration: 5 };
+const instant = { tm: 30, duration: 0 };
+
+test.each([
+    { line: 'timeline' as const, runs: [[0, 1, outer], [1, 2, innermost], [2, 3, outer]] },
+    { line: 'memline' as const, runs: [[0, 1, outer], [1, 3, innermost], [3, 4, outer]] }
+])('event runs of a $line are of the innermost event with a duration over its events', async row => {
+    const { profile } = await createProfileFixture();
+    const runs = methods.eventRuns([innermost, instant, inner, outer], profile[row.line]!)!;
+
+    assert.deepEqual(runs.dict, [outer, inner, innermost]);
+    assert.deepEqual(
+        Array.from(runs.starts, (start, i) => [start, runs.ends[i], runs.dict[runs.groups[i]]]),
+        row.runs
+    );
+});
+
+test('there are no event runs of allocations mapped to samples out of order', async () => {
+    const { profile } = await createProfileFixture();
+    const memline = profile.memline!;
+
+    memline.mappings.timeline.nondecreasing = false;
+
+    assert.equal(methods.eventRuns([outer], memline), null);
+});
+
+test('tuple totals by event runs take the event of the runs of allocations', async () => {
+    const { profile } = await createProfileFixture(allocationAttributes);
+    const line = profile.memline!;
+    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const runs = methods.eventRuns([outer, innermost], line)!;
+
+    assert.deepEqual(methods.allocationTupleTotals([lifespan, runs], line.breakdowns[0].population), [
+        { entries: { allocationLifespan: 'alive' }, event: outer, count: 1, size: 16 },
+        { entries: { allocationLifespan: 'short-lived' }, event: innermost, count: 1, size: 32 },
+        { entries: { allocationLifespan: 'alive' }, event: innermost, count: 1, size: 48 },
+        { entries: { allocationLifespan: 'long-lived' }, event: outer, count: 1, size: 64 }
+    ]);
+});

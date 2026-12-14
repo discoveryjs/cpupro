@@ -2,6 +2,8 @@ import type { Profile } from '../prepare/profile.mjs';
 import type { ProfileLine, ProfileLineType, ProfileLineBreakdown, ProfileLineAttribute } from '../prepare/lines/types.js';
 import type { CpuProCompilationRecord, CpuProThread } from '../prepare/types.js';
 import { getProfileOrScopeProfile } from './profile.js';
+import { intervalRuns } from '../prepare/computations/misc.js';
+import { timeIntervalEvents } from '../prepare/computations/line-mapping.js';
 
 type SignalsProfile = Pick<Profile, 'timeline' | 'memline'> & {
     thread: Pick<CpuProThread, 'compilations'> | null;
@@ -391,6 +393,7 @@ export function allocationSampleWindow(profile: SignalsProfile) {
     return { start: first, end: last };
 }
 
+// The innermost event over every sample, by the index of its name, 0 for samples out of events
 function cpuSampleEvents(line: ProfileLine, compilations: CpuProCompilationRecord[]): SampleEvents | null {
     const { timed, nesting } = timeOrderOf(compilations);
 
@@ -398,30 +401,29 @@ function cpuSampleEvents(line: ProfileLine, compilations: CpuProCompilationRecor
         return null;
     }
 
+    const intervals = timeIntervalEvents(timed, line);
+
+    if (intervals === null) {
+        return null;
+    }
+
     const names = [null, ...new Set(timed.map(event => event.name))];
     const nameIds = new Map(names.map((name, index) => [name, index]));
+    const { starts, ends } = intervals;
+    const groups = new Uint32Array(timed.length);
+
+    // PERF: Only events over samples take part in runs, a few percent of them, so only those are named
+    for (let i = 0; i < timed.length; i++) {
+        if (ends[i] > starts[i]) {
+            groups[i] = nameIds.get(timed[i].name)!;
+        }
+    }
+
+    const runs = intervalRuns(starts, ends, groups);
     const values = new Uint32Array(line.values.length);
-    const open: { end: number; id: number }[] = [];
-    let time = line.axisStart + line.axisStartNoSamples;
-    let eventIndex = 0;
 
-    for (let index = 0; index < values.length; index++) {
-        while (eventIndex < timed.length && timed[eventIndex].tm <= time) {
-            const event = timed[eventIndex++];
-
-            while (open.length > 0 && open[open.length - 1].end <= event.tm) {
-                open.pop();
-            }
-
-            open.push({ end: event.tm + event.duration, id: nameIds.get(event.name)! });
-        }
-
-        while (open.length > 0 && open[open.length - 1].end <= time) {
-            open.pop();
-        }
-
-        values[index] = open[open.length - 1]?.id ?? 0;
-        time += line.values[index];
+    for (let i = 0; i < runs.starts.length; i++) {
+        values.fill(runs.groups[i], runs.starts[i], runs.ends[i]);
     }
 
     return { names, values };
