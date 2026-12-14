@@ -123,6 +123,23 @@ test('a kept dictionary entry is current after a change without reading the entr
     assert.deepEqual(entries.map(entry => entry.selfValue), kept);
 });
 
+test('the entry of an entity is the one its dictionary\'s entries have, whichever is read first', async () => {
+    const { profile } = await createProfileFixture();
+    const breakdown = findBreakdown(profile.memline!, 'call-stack');
+    const { all, filtered } = breakdown.callFrames!;
+    const position = all.dict.dictionary.length - 1;
+    const callFrame = all.dict.dictionary[position];
+    const module = breakdown.modules!.all.dict.dictionary[0];
+    const looked = filtered.dict.getEntry(callFrame)!;
+
+    assert.equal(looked.entry, callFrame);
+    assert.equal(looked.entryIndex, position);
+    assert.equal(looked.selfValue, filtered.dict.selfValues[position]);
+    assert.equal(filtered.dict.entries[position], looked);
+    assert.equal(all.dict.getEntry(callFrame), all.dict.entries[position]);
+    assert.equal(all.dict.getEntry(module as never), null);
+});
+
 test('cumulative values, totals and tree metrics stay exact beyond 2^32', async () => {
     const { breakdown } = await createLineFixture({
         type: 'memline',

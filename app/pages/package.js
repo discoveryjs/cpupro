@@ -20,8 +20,8 @@ const pageContent = [
         view: 'update-on-line-metrics-changes',
         metrics: '=#.scope.breakdown.packages.filtered.dict',
         content: `page-indicator-metrics:#.scope.breakdown.packages | {
-            full: all.dict.entries[=>entry = @],
-            filtered: filtered.dict.entries[=>entry = @]
+            full: all.dict.getEntry(@),
+            filtered: filtered.dict.getEntry(@)
         }`
     },
 
@@ -35,7 +35,7 @@ const pageContent = [
             {
                 view: 'update-on-line-metrics-changes',
                 metrics: '=#.scope.breakdown.packages.filtered.dict',
-                content: 'metric:#.scope.breakdown.packages.filtered.dict.entries[=>entry=@].nestedValue'
+                content: 'metric:#.scope.breakdown.packages.filtered.dict.getEntry(@).nestedValue'
             }
         ],
         content: `nested-timings-tree:#.scope.breakdown | {

@@ -238,48 +238,85 @@ export type DictionaryMetric<T> = {
 };
 
 // An entry's link to the metric arrays of its dictionary, which its fields read
-const entryValues = Symbol('values');
+const dictionaryMetricValues = Symbol('values');
 
-type EntryWithValues<T> = DictionaryMetric<T> & {
-    [entryValues]: () => DictionaryMetricsMap<T>;
+type DictionaryMetricWithValues<T> = DictionaryMetric<T> & {
+    [dictionaryMetricValues]: () => DictionaryMetricsMap<T>;
 };
 
 // PERF: The fields of entries are accessors shared by every dictionary, so all entries have one shape. Accessors
 // made per dictionary turn the entries of every dictionary but the first into dictionary mode objects, which take
 // ten times more memory and read several times slower
-const entryFields = {
+const dictionaryMetricFields = {
     samples: {
         enumerable: true,
-        get(this: EntryWithValues<unknown>) {
-            return this[entryValues]().samplesCount[this.entryIndex];
+        get(this: DictionaryMetricWithValues<unknown>) {
+            return this[dictionaryMetricValues]().samplesCount[this.entryIndex];
         }
     },
     selfValue: {
         enumerable: true,
-        get(this: EntryWithValues<unknown>) {
-            return this[entryValues]().selfValues[this.entryIndex];
+        get(this: DictionaryMetricWithValues<unknown>) {
+            return this[dictionaryMetricValues]().selfValues[this.entryIndex];
         }
     },
     nestedValue: {
         enumerable: true,
-        get(this: EntryWithValues<unknown>) {
-            const { selfValues, totalValues } = this[entryValues]();
+        get(this: DictionaryMetricWithValues<unknown>) {
+            const { selfValues, totalValues } = this[dictionaryMetricValues]();
 
             return totalValues[this.entryIndex] - selfValues[this.entryIndex];
         }
     },
     totalValue: {
         enumerable: true,
-        get(this: EntryWithValues<unknown>) {
-            return this[entryValues]().totalValues[this.entryIndex];
+        get(this: DictionaryMetricWithValues<unknown>) {
+            return this[dictionaryMetricValues]().totalValues[this.entryIndex];
         }
     }
 };
 
+// Positions of entities in the dictionaries of trees. A page reads the metrics of one entity of a dictionary of up
+// to hundreds of thousands, so the index is built on the first lookup and kept with the dictionary, which the metrics
+// of all events and of the filtered ones share
+const dictionaryEntityPositions = new WeakMap<readonly unknown[], Map<unknown, number>>();
+
+function getDictionaryEntityPositions(dictionary: readonly unknown[]) {
+    let positions = dictionaryEntityPositions.get(dictionary);
+
+    if (positions === undefined) {
+        positions = new Map();
+
+        for (let i = 0; i < dictionary.length; i++) {
+            positions.set(dictionary[i], i);
+        }
+
+        dictionaryEntityPositions.set(dictionary, positions);
+    }
+
+    return positions;
+}
+
+function createDictionaryMetric<T>(entryIndex: number, entry: T, values: () => DictionaryMetricsMap<T>) {
+    const metric = {
+        entryIndex,
+        entry,
+        [dictionaryMetricValues]: values
+    };
+
+    // PERF: Fields defined one by one take about half the time of Object.defineProperties()
+    Object.defineProperty(metric, 'samples', dictionaryMetricFields.samples);
+    Object.defineProperty(metric, 'selfValue', dictionaryMetricFields.selfValue);
+    Object.defineProperty(metric, 'nestedValue', dictionaryMetricFields.nestedValue);
+    Object.defineProperty(metric, 'totalValue', dictionaryMetricFields.totalValue);
+
+    return metric as DictionaryMetricWithValues<T>;
+}
+
 export class DictionaryMetrics<T extends CpuProNode> extends Observer {
     dictionary: T[];
-    #entries: DictionaryMetric<T>[] | null = null;
-    #entriesMap: WeakRef<Map<T, DictionaryMetric<T>>>;
+    #entries: DictionaryMetric<T>[] | null = null; // the entries created so far, by their positions
+    #entriesComplete = false;
     #values: () => DictionaryMetricsMap<T>; // gives the metric arrays brought up to date
 
     constructor(
@@ -305,51 +342,39 @@ export class DictionaryMetrics<T extends CpuProNode> extends Observer {
         return this.#values().totalValues;
     }
 
-    // Entries are created on the first read, since views read the entries of a few dictionaries. Their fields
-    // read the dictionary's values, so an entry kept by a consumer is current after a change; the fields are own
-    // accessors since Jora reads own properties
+    // Entries are created when read, since views read the entries of a few dictionaries, and a page the entry of one
+    // entity, which is created alone. Their fields read the dictionary's values, so an entry kept by a consumer is
+    // current after a change; the fields are own accessors since Jora reads own properties
     get entries() {
-        if (this.#entries === null) {
+        const entries = this.#entries ??= new Array(this.dictionary.length);
+
+        if (!this.#entriesComplete) {
             const { dictionary } = this;
             const values = this.#values;
-            const entries: DictionaryMetric<T>[] = new Array(dictionary.length);
 
             for (let i = 0; i < dictionary.length; i++) {
-                const metric = {
-                    entryIndex: i,
-                    entry: dictionary[i],
-                    [entryValues]: values
-                };
-
-                // PERF: Fields defined one by one take about half the time of Object.defineProperties()
-                Object.defineProperty(metric, 'samples', entryFields.samples);
-                Object.defineProperty(metric, 'selfValue', entryFields.selfValue);
-                Object.defineProperty(metric, 'nestedValue', entryFields.nestedValue);
-                Object.defineProperty(metric, 'totalValue', entryFields.totalValue);
-
-                entries[i] = metric as EntryWithValues<T>;
+                entries[i] ??= createDictionaryMetric(i, dictionary[i], values);
             }
 
-            this.#entries = entries;
+            this.#entriesComplete = true;
         }
 
-        return this.#entries;
+        return entries;
     }
 
-    get entriesMap() {
-        let map = this.#entriesMap?.deref();
-
-        if (map === undefined) {
-            this.#entriesMap = new WeakRef(map = this.entries.reduce(
-                (map, element) => map.set(element.entry, element),
-                new Map()
-            ));
-        }
-
-        return map;
-    }
+    // The entry of an entity, null when the dictionary has no such entity
     getEntry(sourceEntry: T): DictionaryMetric<T> | null {
-        return this.entriesMap.get(sourceEntry) || null;
+        const position = getDictionaryEntityPositions(this.dictionary).get(sourceEntry);
+
+        if (position === undefined) {
+            return null;
+        }
+
+        const entries = this.#entries ??= new Array(this.dictionary.length);
+
+        entries[position] ??= createDictionaryMetric(position, sourceEntry, this.#values);
+
+        return entries[position];
     }
 }
 
