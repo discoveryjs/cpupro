@@ -312,6 +312,11 @@ export const methods = {
         return result;
     },
 
+    // Samples of a tree whose entries are an entry or pass a test (of an entry and a sample index), as a mask
+    samplesMask(treeMetrics, test) {
+        return makeSamplesMask(treeMetrics, test);
+    },
+
     selectBy(tree, test) {
         const { nodes } = tree;
         const mask = makeDictMask(tree, test);

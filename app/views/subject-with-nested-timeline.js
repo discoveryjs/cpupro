@@ -35,13 +35,13 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
             $binSize,
             binSamples: $binCount.countSamples(),
             $totalValueBins,
-            bins: tree.binCalls(subject, $binCount),
+            bins: tree.samplesMask(subject).binCallsFromMask($binCount),
             nested: nested.({
                 $category: category;
 
                 ...,
                 $binSize,
-                bins: $metricsSource.binCalls(=>$=$category and $selector($$), $binCount),
+                bins: $metricsSource.samplesMask(=>$=$category and $selector($$)).binCallsFromMask($binCount),
                 $totalValueBins
             })
         }

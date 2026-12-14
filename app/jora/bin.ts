@@ -1146,22 +1146,6 @@ export const methods = {
         return bins;
     },
 
-    binCalls(treeMetrics, test, n = 500, breakdown?: ProfileLineBreakdown | string) {
-        const resolvedLineTree = resolveScopeProfileLineBreakdown(breakdown, null, this.context) as ProfileLineBreakdown;
-        const { total, skip } = binningRange(resolvedLineTree.line, resolveScopeViewport(null, this.context), n);
-        const mask = makeSamplesMask(treeMetrics, test);
-        const bins = makeViewportBins(n, mask, resolvedLineTree.populationWindow, total, skip);
-
-        // let sum = 0;
-        // for (let i = 0; i < bins.length; i++) {
-        //     sum += bins[i];
-        //     // bins[i] /= step;
-        // }
-        // bins[0] = step;
-
-        return bins;
-    },
-
     binHeapEvents(
         heapEvents: V8HeapEvent[],
         eventFilter: 'new' | 'delete' = 'new',

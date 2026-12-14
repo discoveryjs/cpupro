@@ -146,7 +146,7 @@ test('binCount uses the resolved viewport only when its argument is omitted', as
 });
 
 //
-// Sample bins: binCallsFromMask, binCalls and binSignals (of the whole recording)
+// Sample bins: binCallsFromMask of masks given or of tree entries, and binSignals (of the whole recording)
 //
 
 test.each([
@@ -184,7 +184,7 @@ test.each([
     const metrics = createFlatMetrics([category, idle], new Uint32Array([0, 1]));
 
     assert.deepEqual(methods.binCallsFromMask.call({ context }, new Uint8Array([1, 0]), 10), row.expected);
-    assert.deepEqual(Array.from(methods.binCalls.call({ context }, metrics, category, 10)), row.expected);
+    assert.deepEqual(methods.binCallsFromMask.call({ context }, treeMethods.samplesMask(metrics, category), 10), row.expected);
 });
 
 test.each([
@@ -323,7 +323,7 @@ test.each((['timeline', 'memline'] as const).flatMap(type => sinkCoverage.map(ro
         const mask = new Uint8Array([1, 0, 1, 0]);
         const empty = new Array(10).fill(0);
         const bins = () => [
-            Array.from(methods.binCalls.call({ context }, metrics, category, 10)),
+            methods.binCallsFromMask.call({ context }, treeMethods.samplesMask(metrics, category), 10),
             methods.binCallsFromMask.call({ context }, mask, 10)
         ];
 
@@ -389,7 +389,7 @@ test.each([0, 1, 7, 0xffffffff].flatMap(sinkId => sinkIdCoverage.map(row => ({ s
         viewport.samples.set([row.sinkId, 2, 3, row.sinkId]);
 
         assert.deepEqual(methods.binCallsFromMask.call({ context }, mask, 8), row.expected);
-        assert.deepEqual(Array.from(methods.binCalls.call({ context }, metrics, category, 8)), row.expected);
+        assert.deepEqual(methods.binCallsFromMask.call({ context }, treeMethods.samplesMask(metrics, category), 8), row.expected);
         assert.deepEqual([...mask], new Array(8).fill(1));
     }
 );
@@ -2075,7 +2075,7 @@ test.skipIf(!process.env.CPUPRO_BIN_BENCH)('measures viewport binning on seven m
     const ranges = Array.from({ length: 32 }, (_, i) => ({ start: i * 200_000 + 1000, end: i * 200_000 + 2000 }));
     const own = (n: number) => methods.binLineToAxisLine.call({ context: ownContext }, source, attribute, undefined, n);
     const legacyCategories = () => categories.tree.dictionary.map(entry => ({
-        self: methods.binCalls.call({ context: ownContext }, categories, entry, 500),
+        self: methods.binCallsFromMask.call({ context: ownContext }, treeMethods.samplesMask(categories, entry), 500),
         nested: methods.binCallsFromMask.call(
             { context: ownContext },
             treeMethods.subtreeSamples(categories, entry).mask,
