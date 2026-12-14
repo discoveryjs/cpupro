@@ -75,7 +75,7 @@ const filtered = content => ({
 
 const dimensionTable = (header, dimension, badge) => filtered({
     view: 'table',
-    data: `breakdown.${dimension}.dict.filtered.entries.[samples].sort(selfValue desc)`,
+    data: `breakdown.${dimension}.dict.filtered.entries.[samples].numericSort(=>-selfValue)`,
     limit: 15,
     cols: [
         { header, className: 'main', content: `${badge}:entry` },
@@ -93,7 +93,7 @@ const holderCols = [
 // The objects by their holders, the largest first
 const holdersTable = filtered({
     view: 'table',
-    data: 'breakdown.holders.[samples].sort(selfValue desc)',
+    data: 'breakdown.holders.[samples].numericSort(=>-selfValue)',
     limit: 15,
     cols: holderCols
 });
