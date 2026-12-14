@@ -7,7 +7,6 @@ import { SetAttributeFilter } from '../computations/attribute-filter.js';
 import { PopulationFiltered } from '../computations/population.js';
 import { createSampledTreeSet } from '../computations/sampled-tree-set.js';
 import { noopWorkHandler } from '../misc/work.js';
-import type { CpuProLocation } from '../types.js';
 import { createTimeline } from './timeline.mjs';
 import { prepareLineFilters } from './filters.js';
 import { sum } from '../../../test/helpers/values.js';
@@ -290,22 +289,18 @@ test('later attribution adds category options without replacing the settings or 
     assert.equal(viewport.sink.total, total);
     stop();
 
-    const locations = mapped.source.dictionary as CpuProLocation[];
-    const sourceOnlyLocation = (location: CpuProLocation) => ({
-        ...location,
-        callFrame: {
-            ...location.callFrame,
-            category: { id: -1, name: 'source-only' }
+    const mappedCategories = mapped.categories!;
+    const categories = {
+        ...mappedCategories,
+        tree: {
+            ...mappedCategories.tree,
+            dictionary: mappedCategories.tree.dictionary.map(category => ({ ...category, name: 'source-only' }))
         }
-    });
-    const source = {
-        ...mapped.source,
-        dictionary: locations.map(sourceOnlyLocation)
-    };
+    } as typeof mapped.categories;
 
     line.breakdowns.push({
         ...mapped,
-        source,
+        categories,
         populationViewport: viewport,
         populationFiltered: execution.populationFiltered
     });

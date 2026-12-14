@@ -18,20 +18,14 @@ async function createBreakdowns() {
     const { profile } = await createProfileFixture({ cpuOnly: true });
     const timeline = profile.timeline!;
     const original = timeline.breakdowns[0];
-    const entry = original.source.dictionary[0];
-    const callFrame = 'callFrame' in entry
-        ? entry.callFrame
-        : entry;
-    const categoryCallFrame = (name: string, id: number) => ({
-        ...callFrame,
-        category: { id, name }
-    });
-    const createSource = (names: string[]) => ({
-        dictionary: names.map(categoryCallFrame),
-        parent: new Uint32Array([0, 0]),
-        nodes: new Uint32Array([0, 1]),
-        sourceIdToNode: new Int32Array([0, 1])
-    });
+    const createCategories = (names: string[]) => ({
+        ...original.categories!,
+        tree: {
+            dictionary: names.map((name, id) => ({ id, name })),
+            nodes: new Uint32Array([0, 1])
+        },
+        sampleToNode: new Uint32Array([0, 1])
+    }) as typeof original.categories;
     const createBreakdown = (values: number[], names: string[]) => {
         const population = new Population(new Uint32Array([0, 1]), new Uint32Array(values));
         const viewport = new PopulationFiltered(population);
@@ -41,14 +35,14 @@ async function createBreakdowns() {
             population: viewport.population,
             populationViewport: viewport,
             populationFiltered: new PopulationFiltered(viewport),
-            source: createSource(names)
+            categories: createCategories(names)
         };
     };
     const execution = createBreakdown([10, 20], ['script', 'script']);
     const mapped = {
         ...execution,
         kind: 'call-stack-sm',
-        source: createSource(['source-only', 'script'])
+        categories: createCategories(['source-only', 'script'])
     };
     const other = createBreakdown([30, 40], ['other', 'last']);
 
