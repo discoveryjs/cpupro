@@ -47,6 +47,54 @@ describe('Population', () => {
 });
 
 describe('PopulationFiltered', () => {
+    test('runs of destinations follow masks and are kept until destinations change', () => {
+        const population = new Population(new Uint32Array([0, 0, 1, 1, 2, 0]), new Uint32Array(6).fill(1));
+        const viewport = new PopulationFiltered(population);
+        const filtered = new PopulationFiltered(viewport);
+        const runs = (target: Population | PopulationFiltered) => ({
+            starts: [...target.destinationRuns.starts],
+            destinations: [...target.destinationRuns.destinations]
+        });
+
+        assert.deepEqual(runs(population), { starts: [0, 2, 4, 5, 6], destinations: [0, 1, 2, 0] });
+        assert.equal(filtered.destinationRuns, population.destinationRuns);
+
+        // Rejected samples go to the sink (3), and neighbouring rejected runs are one run
+        viewport.filter.set({
+            key: 'samples',
+            domain: 'sample',
+            size: 3,
+            accepts: Uint8Array.of(1, 0, 0)
+        });
+        assert.deepEqual(runs(viewport), { starts: [0, 2, 5, 6], destinations: [0, 3, 0] });
+        assert.equal(viewport.destinationRuns, viewport.destinationRuns);
+        assert.equal(filtered.destinationRuns, viewport.destinationRuns);
+
+        // Runs of a source with rejected runs: a mask of the filtered population sends the rest to the sink too
+        filtered.filter.set({
+            key: 'samples',
+            domain: 'sample',
+            size: 3,
+            accepts: Uint8Array.of(0, 1, 1)
+        });
+        assert.deepEqual(runs(filtered), { starts: [0, 6], destinations: [3] });
+
+        filtered.filter.remove('samples');
+        filtered.filter.set({
+            key: 'events',
+            domain: 'event',
+            size: 6,
+            accepts: Uint8Array.of(1, 0, 1, 1, 1, 1)
+        });
+        assert.deepEqual(runs(filtered), { starts: [0, 1, 5, 6], destinations: [0, 3, 0] });
+
+        viewport.filter.remove('samples');
+        assert.deepEqual(runs(viewport), runs(population));
+        assert.deepEqual(runs(filtered), { starts: [0, 1, 2, 4, 5, 6], destinations: [0, 3, 1, 2, 0] });
+        filtered.destroy();
+        viewport.destroy();
+    });
+
     test('interval totals sum accepted events from records of parts and events of their pieces', () => {
         const eventCount = 5000;
         const random = (seed: number) => () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32;

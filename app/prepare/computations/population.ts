@@ -63,6 +63,8 @@ export class Population extends Observer {
             count: samplesCount[this.sinkId],
             total: samplesTotal[this.sinkId]
         };
+
+        exposeGetters(this, Population.prototype, ['destinationRuns']);
     }
 
     aggregateBy(groups: Uint8Array | Uint32Array, groupCount: number) {
@@ -141,9 +143,23 @@ export class Population extends Observer {
     }
 
     #zeroEvents: Uint32Array | null = null;
+
+    // Runs of consecutive events of one sample; built on the first read
+    get destinationRuns(): DestinationRuns {
+        this.#destinationRuns ??= computeDestinationRuns(this.samples);
+
+        return this.#destinationRuns;
+    }
+
+    #destinationRuns: DestinationRuns | null = null;
 }
 
 type MaskFunction = (mask: Uint32Array) => void;
+// Runs of consecutive events of one destination (a sample, or the sink of rejected events)
+export type DestinationRuns = {
+    starts: Uint32Array;       // per run: its first event, plus the end of the events
+    destinations: Uint32Array; // per run
+};
 // The part of an edge event outside the ranges, in whole units of its value, and the exact part inside them
 export type BoundaryCut = Readonly<{
     index: number;
@@ -188,6 +204,7 @@ export class PopulationFiltered extends Observer {
     // Destinations and values of events, allocated when compiled
     #samples: Uint32Array | null = null;
     #values: Uint32Array | null = null;
+    #destinationRuns: DestinationRuns | null = null;
     #counts: Uint32Array;        // size of samples plus the sink
     #totals: Float64Array;       // size of samples plus the sink
     #samplesCount: Uint32Array;  // size of samples
@@ -243,7 +260,8 @@ export class PopulationFiltered extends Observer {
             'samplesCount',
             'samplesTotal',
             'sink',
-            'rangeSamples'
+            'rangeSamples',
+            'destinationRuns'
         ]);
     }
 
@@ -317,6 +335,24 @@ export class PopulationFiltered extends Observer {
         }
 
         return this.#samples!;
+    }
+
+    // Runs of consecutive events of one destination; built on the first read after destinations change
+    get destinationRuns(): DestinationRuns {
+        // Without own masks and event acceptance every event keeps the source destination
+        if (!this.#hasMask) {
+            return this.source.destinationRuns;
+        }
+
+        // Without event acceptance the events of a source run share a destination, so the runs of the source are
+        // masked rather than all events compiled
+        if (this.#destinationRuns === null) {
+            this.#destinationRuns = this.#acceptedEvents === null
+                ? this.#maskSourceRuns()
+                : computeDestinationRuns(this.samples);
+        }
+
+        return this.#destinationRuns;
     }
 
     // Values of covered events; edge events keep whole values
@@ -532,6 +568,7 @@ export class PopulationFiltered extends Observer {
 
     #samplesChanged() {
         this.#samplesStale = true;
+        this.#destinationRuns = null;
         this.samplesRevision++;
         this.#metricsChanged();
     }
@@ -791,6 +828,30 @@ export class PopulationFiltered extends Observer {
         };
     }
 
+    // The source runs with the destinations the mask leaves them, neighbouring runs of one destination merged
+    #maskSourceRuns() {
+        const sourceRuns = this.source.destinationRuns;
+        const { sinkId, samplesMask } = this;
+        const destinations = new Uint32Array(sourceRuns.destinations.length);
+
+        for (let i = 0; i < destinations.length; i++) {
+            const sampleId = sourceRuns.destinations[i];
+
+            destinations[i] = sampleId !== sinkId && samplesMask[sampleId] === 0
+                ? sampleId
+                : sinkId;
+        }
+
+        // Runs of source runs start at source runs: their first events are the starts of those
+        const runs = computeDestinationRuns(destinations);
+
+        for (let i = 0; i < runs.starts.length; i++) {
+            runs.starts[i] = sourceRuns.starts[runs.starts[i]];
+        }
+
+        return runs;
+    }
+
     #compileSamples(samples: Uint32Array) {
         const sourceSamples = this.source.samples;
 
@@ -832,6 +893,31 @@ export class PopulationFiltered extends Observer {
 
         values.fill(0, clearedEnd);
     }
+}
+
+function computeDestinationRuns(eventDestinations: Uint32Array): DestinationRuns {
+    let runCount = eventDestinations.length > 0 ? 1 : 0;
+
+    for (let i = 1; i < eventDestinations.length; i++) {
+        if (eventDestinations[i] !== eventDestinations[i - 1]) {
+            runCount++;
+        }
+    }
+
+    const starts = new Uint32Array(runCount + 1);
+    const destinations = new Uint32Array(runCount);
+
+    for (let i = 0, run = 0; run < runCount; i++) {
+        if (i === 0 || eventDestinations[i] !== eventDestinations[i - 1]) {
+            starts[run] = i;
+            destinations[run] = eventDestinations[i];
+            run++;
+        }
+    }
+
+    starts[runCount] = eventDestinations.length;
+
+    return { starts, destinations };
 }
 
 // Event intervals of ranges and boundary cuts of their edge events: an edge event keeps its whole value and the
