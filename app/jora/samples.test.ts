@@ -243,3 +243,15 @@ test('tuple totals by event runs take the event of the runs of allocations', asy
         { entries: { allocationLifespan: 'long-lived' }, event: outer, count: 1, size: 64 }
     ]);
 });
+
+test.each([
+    { line: 'timeline' as const, totals: [[3, 30], [1, 10], [0, 0]] },
+    { line: 'memline' as const, totals: [[4, 160], [2, 80], [0, 0]] }
+])('interval totals of a $line are of its events within each event, inner ones included', async row => {
+    const { profile } = await createProfileFixture();
+    const line = profile[row.line]!;
+    const totals = methods.intervalTotals([outer, innermost, instant], line, line.breakdowns[0].population)!;
+
+    assert.deepEqual(totals.map(entry => entry.event), [outer, innermost, instant]);
+    assert.deepEqual(totals.map(entry => [entry.count, entry.size]), row.totals);
+});

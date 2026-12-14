@@ -90,6 +90,31 @@ export class Population extends Observer {
         return aggregateIntervals(this, starts, ends, groups, groupCount);
     }
 
+    // Counts and totals of the events of intervals [starts[i], ends[i]), which may overlap: positions of events give
+    // the totals, and events of zero weight the counts of the others
+    intervalTotals(starts: Uint32Array, ends: Uint32Array) {
+        const { cumulative, cumulativeEnd, zeroEvents } = this;
+        const samplesCount = new Uint32Array(starts.length);
+        const samplesTotal = new Float64Array(starts.length);
+        const positionOf = (event: number) => event < cumulative.length
+            ? cumulative[event]
+            : cumulativeEnd;
+
+        for (let i = 0; i < starts.length; i++) {
+            const start = starts[i];
+            const end = ends[i];
+            const zeros = lowerBound(zeroEvents, end) - lowerBound(zeroEvents, start);
+
+            samplesCount[i] = end - start - zeros;
+            samplesTotal[i] = positionOf(end) - positionOf(start);
+        }
+
+        return {
+            samplesCount,
+            samplesTotal
+        };
+    }
+
     // Events of zero weight (e.g. samples with a zero time delta) in index order: they have no extent on the axis,
     // so counts of nonzero values miss them
     get zeroEvents(): Uint32Array {
@@ -396,6 +421,11 @@ export class PopulationFiltered extends Observer {
     // boundary cuts are subtracted. Sums of parts of events are kept until the destinations, the ranges or the mask
     // change (see IntervalSums)
     intervalTotals(starts: Uint32Array, ends: Uint32Array, sampleMask: Uint8Array | null = null) {
+        // Without own masks and ranges, the totals of all samples are the source's
+        if (sampleMask === null && this.#adoptsSource()) {
+            return this.source.intervalTotals(starts, ends);
+        }
+
         let kept = this.#intervalSums;
 
         if (kept === null || kept.sampleMask !== sampleMask) {

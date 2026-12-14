@@ -577,3 +577,33 @@ test('reads event weights only at interval edges and in covered events, not in g
         90_000, 90_001, 90_002, 90_003, 90_004, 90_005, 90_006, 90_007, 90_008, 90_009
     ]);
 });
+
+// Events of 10, 0, 20, 30 and 40 at positions 0, 10, 10, 30 and 60 of samples 0, 1, 0, 1 and 0; intervals overlap
+// and one is empty
+const intervalStarts = Uint32Array.of(0, 2, 1, 4);
+const intervalEnds = Uint32Array.of(5, 4, 3, 4);
+
+function intervalTotalsOf(population: Population | PopulationFiltered) {
+    const { samplesCount, samplesTotal } = population.intervalTotals(intervalStarts, intervalEnds);
+
+    return Array.from(samplesCount, (count, i) => [count, samplesTotal[i]]);
+}
+
+test('interval totals of a base population count events of a nonzero value and sum their values', () => {
+    const population = new Population(Uint32Array.of(0, 1, 0, 1, 0), Uint32Array.of(10, 0, 20, 30, 40));
+
+    assert.deepEqual(intervalTotalsOf(population), [[4, 100], [2, 50], [1, 20], [0, 0]]);
+    assert.deepEqual(intervalTotalsOf(new PopulationFiltered(population)), [[4, 100], [2, 50], [1, 20], [0, 0]]);
+});
+
+test('interval totals of a filtered population take accepted events and the covered parts of edge events', () => {
+    const population = new Population(Uint32Array.of(0, 1, 0, 1, 0), Uint32Array.of(10, 0, 20, 30, 40));
+    const viewport = new PopulationFiltered(population);
+    const selection = new PopulationFiltered(viewport);
+
+    // Sample 1 rejected; the range cuts the third event to its last 15 and the last one to its first 10
+    viewport.filter.set({ key: 'samples', domain: 'sample', size: 2, accepts: Uint8Array.of(1, 0) });
+    selection.setRanges([{ start: 15, end: 70 }]);
+
+    assert.deepEqual(intervalTotalsOf(selection), [[2, 25], [1, 15], [1, 15], [0, 0]]);
+});

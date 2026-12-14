@@ -201,6 +201,23 @@ export const methods = {
             dict: timed
         };
     },
+    // Counts and totals of a population of a line within each of events of time (user timings, tasks, GC, …),
+    // an event including the events inside it: a row per event. Null when the line's events aren't intervals in time
+    intervalTotals(events: TimeInterval[], line: ProfileLine, population: Population | PopulationFiltered) {
+        const intervals = timeIntervalEvents(events, line);
+
+        if (intervals === null) {
+            return null;
+        }
+
+        const { samplesCount, samplesTotal } = population.intervalTotals(intervals.starts, intervals.ends);
+
+        return events.map((event, index) => ({
+            event,
+            count: samplesCount[index],
+            size: samplesTotal[index]
+        }));
+    },
     // Events of a population accepted within its ranges, including zero-weight events at positions in the ranges
     populationEventCount(population: PopulationFiltered) {
         const { samplesCount, ranges, sinkId } = population;
