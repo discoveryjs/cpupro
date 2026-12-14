@@ -10,7 +10,8 @@ export default (function({ defineObjectMarker, addQueryMethods, addQueryAssertio
     defineObjectMarker<CpuProPackage>('package', { ref: 'id', title: 'name', page: 'package' });
     defineObjectMarker<CpuProCategory>('category', { ref: 'name', title: 'name', page: 'category' });
     defineObjectMarker<CpuProOwner>('owner', { ref: 'id', title: 'name', page: 'owner' });
-    defineObjectMarker<CpuProScript>('script', { ref: 'id', title: 'url' });
+    // A script is the source of its module, the page of the module shows the script
+    defineObjectMarker<CpuProScript>('script', { ref: script => script.module.id, title: 'url', page: 'module' });
     defineObjectMarker<CpuProCallFrameCodes>('call-frame-codes', { /* ref: 'id', */ title: fn => fn.callFrame.name });
 
     // extend jora's queries with custom methods
