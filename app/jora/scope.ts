@@ -5,6 +5,7 @@ import { isRange, type Range } from '../prepare/computations/coordinates.js';
 import { lineViewport } from './viewport.js';
 import { selectionFilters } from '../prepare/lines/filters.js';
 import { restrictBreakdown } from '../prepare/lines/breakdown.js';
+import { timeIntervalEvents, type TimeInterval } from '../prepare/computations/line-mapping.js';
 
 // What a view shows, as independent elements: owners of the data from a session to a profile, a line (a population
 // on its own scale, until populations are addressable apart from lines), a breakdown of the line, a scale the view
@@ -34,14 +35,17 @@ export type Scope = ScopeElements & {
 
 // Requests carried to the anchors of other values: a line type, a breakdown kind and a scale kind select the element
 // of the type or kind, the element is unselected where there is none. A range is kept for scales sharing
-// its coordinates. Filters, options of filters of the line by their keys, are kept for the line: the breakdown of
-// the scope is then of the events of the whole line they accept, apart from the filters the line shares with views
+// its coordinates. Filters, options of filters of the line by their keys, are kept for the line; a range, intervals
+// of time of events (user timings, phases), is kept for the session, whose clock they are on. With them the breakdown
+// of the scope is of the events of the whole line the filters accept within the intervals, apart from the filters
+// and ranges the line shares with views
 export type ScopeRequests = {
     line: string | null;
     breakdown: string | null;
     scale: string | null;
     viewport: Range | null;
     filters: ScopeFilters | null;
+    range: readonly TimeInterval[] | null;
 };
 
 export type ScopeFilters = Record<string, string[]>;
@@ -54,6 +58,8 @@ export type ScopePatch = {
     viewport?: Range | null;
     // Options of filters by their keys; null drops the filter, or all filters for the whole value
     filters?: Record<string, string[] | null> | null;
+    // An interval of time or intervals, null drops the range
+    range?: TimeInterval | readonly TimeInterval[] | null;
 };
 
 // The first unselected element of the elements a view requires, with the choices for it; no choices is no data
@@ -63,7 +69,7 @@ export type MissingScopeElement = {
     choices: readonly unknown[];
 };
 
-type ScopeRequestName = keyof Omit<ScopeRequests, 'viewport' | 'filters'>;
+type ScopeRequestName = keyof Omit<ScopeRequests, 'viewport' | 'filters' | 'range'>;
 
 // Members are methods, so an entry takes the type of its own values
 type ScopeElement = {
@@ -199,6 +205,22 @@ function shareCoordinates(scale: ProfileLine | null, otherScale: ProfileLine | n
     return scale === otherScale || (scale?.kind === 'time' && otherScale?.kind === 'time');
 }
 
+// The breakdown of the events of the line that the requested filters accept within the requested range
+function restrictedBreakdown(line: ProfileLine, breakdown: ProfileLineBreakdown, requests: ScopeRequests) {
+    const filters = requests.filters !== null
+        ? selectionFilters(line, breakdown, requests.filters)
+        : [];
+    const events = requests.range !== null
+        ? timeIntervalEvents(requests.range, line)
+        : null;
+
+    if (requests.range !== null && events === null) {
+        throw new Error(`The events of the ${line.type} line aren't placed in time`);
+    }
+
+    return restrictBreakdown(breakdown, filters, events);
+}
+
 function createScope(sessions: readonly CpuProSession[], elements: ScopeElements, requests: ScopeRequests): Scope {
     const { line, breakdown, scale } = elements;
     let restricted: ProfileLineBreakdown | null = null;
@@ -207,11 +229,11 @@ function createScope(sessions: readonly CpuProSession[], elements: ScopeElements
         ...elements,
         // Made on the first read, a population of the line's events with its metrics
         get breakdown() {
-            if (requests.filters === null || line === null || breakdown === null) {
+            if ((requests.filters === null && requests.range === null) || line === null || breakdown === null) {
                 return breakdown;
             }
 
-            restricted ??= restrictBreakdown(breakdown, selectionFilters(line, breakdown, requests.filters));
+            restricted ??= restrictedBreakdown(line, breakdown, requests);
 
             return restricted;
         },
@@ -249,7 +271,8 @@ export function createRootScope(
             breakdown: breakdownKind,
             scale: null,
             viewport: null,
-            filters: null
+            filters: null,
+            range: null
         }
     );
 
@@ -361,6 +384,19 @@ export function deriveScope(scope: Scope, patch: ScopePatch): Scope {
         requests.filters = Object.keys(filters).length > 0
             ? filters
             : null;
+    }
+
+    // A range is of the clock of the session, kept while the session is
+    requests.range = elements.session === scope.session
+        ? scope.requests.range
+        : null;
+
+    if (patch.range === null) {
+        requests.range = null;
+    } else if (patch.range !== undefined) {
+        requests.range = Array.isArray(patch.range)
+            ? patch.range
+            : [patch.range];
     }
 
     return createScope(scope.sessions, elements, requests);

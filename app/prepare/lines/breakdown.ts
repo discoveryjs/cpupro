@@ -6,6 +6,7 @@ import type { LineTreeDimension, ProfileLine, ProfileLineBreakdown } from './typ
 import type { SampledTreeDimension, SampledTreeSet } from '../computations/sampled-tree-set.js';
 import { PopulationFiltered, type Population } from '../computations/population.js';
 import type { PreparedAttributeFilter } from '../computations/attribute-filter.js';
+import type { Range } from '../computations/coordinates.js';
 import { TreeValueBounds } from '../computations/tree-node-bounds.js';
 
 export async function createLineBreakdown(
@@ -86,12 +87,14 @@ const breakdownDimensions: SampledTreeDimension[] = [
     'owners'
 ];
 
-// The events of a breakdown that filters accept over the whole line: a population of the Base with the filters set,
-// and the filtered metrics of the dimensions over it. Whole-line metrics and bounds of the dimensions are the
-// breakdown's; with no range on the population its viewport, window and selection are one population
+// The events of a breakdown that filters accept, within intervals of events [starts[i], ends[i]) when they are given:
+// a population of the Base with the filters set and the positions of the intervals as its ranges, and the filtered
+// metrics of the dimensions over it. Whole-line metrics and bounds of the dimensions are the breakdown's; the
+// viewport, window and selection of the breakdown are that population
 export function restrictBreakdown(
     breakdown: ProfileLineBreakdown,
-    filters: PreparedAttributeFilter[]
+    filters: PreparedAttributeFilter[],
+    events: { starts: Uint32Array; ends: Uint32Array } | null
 ): ProfileLineBreakdown {
     const populationFiltered = new PopulationFiltered(breakdown.population);
     const names = breakdownDimensions.filter(name => breakdown[name] !== null);
@@ -105,6 +108,24 @@ export function restrictBreakdown(
             populationFiltered.filter.set(filters[i]);
         }
     });
+
+    if (events !== null) {
+        const { cumulative, cumulativeEnd } = breakdown.population;
+        const { starts, ends } = events;
+        const ranges: Range[] = new Array(starts.length);
+
+        // Positions of events are their starts, the end of the last event is the end of the axis
+        for (let i = 0; i < starts.length; i++) {
+            ranges[i] = {
+                start: cumulative[starts[i]],
+                end: ends[i] < cumulative.length
+                    ? cumulative[ends[i]]
+                    : cumulativeEnd
+            };
+        }
+
+        populationFiltered.setRanges(ranges);
+    }
     const restrictedDimensions: Partial<Record<SampledTreeDimension, LineTreeDimension<CpuProNode>>> = {};
 
     for (let i = 0; i < names.length; i++) {

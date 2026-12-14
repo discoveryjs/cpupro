@@ -73,7 +73,8 @@ test('a later element of the table decides the anchors, a given value outside th
         breakdown: breakdown.kind,
         scale: null,
         viewport: null,
-        filters: null
+        filters: null,
+        range: null
     });
 
     // The scale selects the profile, the line of another profile is taken as a request of its type
@@ -260,4 +261,31 @@ test('filters are kept for the line, merged by key, dropped by null, and name fi
     assert.equal(acceptedTotal(callStacks.breakdown!.populationFiltered), 64);
     assert.equal(deriveScope(alive, { line: 'timeline' }).requests.filters, null);
     assert.throws(() => deriveScope(root, { filters: { unknown: ['x'] } }).breakdown, /No filter unknown/);
+});
+
+// Samples of the fixture's timeline start at 10, 20 and 30 and last 10; its allocations of 16, 32, 48 and 64 bytes map
+// to samples 0, 1, 1 and 2, allocations 0 and 2 are alive
+test('a range makes the breakdown of a scope of the events of a line within intervals of time', async () => {
+    const { profile } = await createProfileFixture(allocationAttributes);
+    const query = jora.setup({ methods });
+    const root = createRootScope([], profile, 'memline', 'location');
+    const inner = { tm: 20, duration: 10 };
+    const inInner: Scope = query('scope({ range: $ })')(inner, { scope: root });
+    const aliveInInner = deriveScope(inInner, { filters: { allocationLifespan: ['alive'] } });
+    const timelineInInner = deriveScope(inInner, { line: 'timeline', breakdown: 'call-stack' });
+
+    assert.deepEqual(inInner.requests.range, [inner]);
+    assert.equal(acceptedTotal(inInner.breakdown!.populationFiltered), 80);
+    assert.equal(acceptedTotal(aliveInInner.breakdown!.populationFiltered), 48);
+    // Intervals of time are of the session's clock, another line takes its own events within them
+    assert.equal(acceptedTotal(timelineInInner.breakdown!.populationFiltered), 10);
+    const inOuter = deriveScope(inInner, { range: [{ tm: 10, duration: 30 }] });
+
+    assert.equal(acceptedTotal(inOuter.breakdown!.populationFiltered), 160);
+    assert.equal(deriveScope(inInner, { range: null }).breakdown, root.breakdown);
+    assert.equal(acceptedTotal(root.breakdown!.populationFiltered), 160);
+
+    // Allocations mapped to samples out of order have no intervals of events
+    profile.memline!.mappings.timeline.nondecreasing = false;
+    assert.throws(() => deriveScope(root, { range: inner }).breakdown, /aren't placed in time/);
 });
