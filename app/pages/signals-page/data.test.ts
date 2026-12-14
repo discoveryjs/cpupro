@@ -229,7 +229,7 @@ describe('windows', () => {
                 title: 'Allocations',
                 count: 4,
                 time: null,
-                ids: { start: 0, end: 4 }
+                ids: { start: 1, end: 4 }
             },
             {
                 title: 'Compilation events',
@@ -274,7 +274,7 @@ describe('measurements', () => {
     ];
     const allocationRows = [
         'Inversions of the mapping allocation -> sample',
-        'Inversions of the mapping sample -> allocation',
+        'Inversions of the allocation IDs of samples',
         'Allocations before the first sample',
         'Allocations after the last sample'
     ];
@@ -321,14 +321,14 @@ describe('measurements', () => {
         });
     });
 
-    test('count inversions of each mapping direction', async () => {
+    test('count inversions of the allocation IDs of samples and of the mapping of allocations', async () => {
         const { profile } = await createProfileFixture();
 
-        profile.timeline!.mappings.memline._mapping[1] = 0;
+        profile.timeline!.sampleAllocationIds![1] = 0;
 
         const rows = measure(profile);
 
-        assert.deepEqual(rows['Inversions of the mapping sample -> allocation'], { value: 1, of: 3 });
+        assert.deepEqual(rows['Inversions of the allocation IDs of samples'], { value: 1, of: 3 });
         assert.deepEqual(rows['Inversions of the mapping allocation -> sample'], { value: 0, of: 4 });
     });
 
@@ -336,7 +336,7 @@ describe('measurements', () => {
     test.each([
         ['inside of the stream', [1, 2, 3], { value: 1, of: 4 }, { value: 1, of: 4 }],
         ['covering the whole stream', [0, 2, 4], { value: 0, of: 4 }, { value: 0, of: 4 }],
-        ['exceeding the stream', [1, 3, 9], { value: null, of: 4 }, { value: null, of: 4 }],
+        ['exceeding the stream', [1, 3, 9], { value: 1, of: 4 }, { value: 0, of: 4 }],
         ['going backwards', [1, 0, 4], { value: null, of: 4 }, { value: null, of: 4 }]
     ])('count allocations outside of samples mapped %s', async (_, mapping, before, after) => {
         const { profile } = await createProfileFixture({ mapping });

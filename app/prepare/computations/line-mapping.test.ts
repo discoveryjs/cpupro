@@ -58,8 +58,8 @@ test('allocations after the last sample map to the sample after the recorded one
     const allocations = profile.memline!;
     const sampled = mapLineRanges(allocations, time, [{ start: 0, end: 96 }]);
 
-    assert.deepEqual([...mapAllocationsToSamples([1, 2, 3, 4], Uint32Array.of(1, 2, 3), 3)], [0, 1, 2, 3]);
-    assert.deepEqual([...allocations.mappings.timeline._mapping], [0, 1, 2, 3]);
+    assert.deepEqual([...allocations.mappings.timeline.targets], [0, 1, 2, 3]);
+    assert.deepEqual([...time.mappings.memline.targets], [1, 2, 3, 4]);
     assert.deepEqual(mapLineRanges(allocations, time, [{ start: 96, end: 160 }]), []);
     assert.deepEqual(mapLineRanges(allocations, time, [{ start: 0, end: 160 }]), sampled);
     assert.deepEqual(mapLineRanges(time, allocations, [{ start: 0, end: 40 }]), [{ start: 0, end: 96 }]);
@@ -70,17 +70,29 @@ test('allocations after the last sample map to the sample after the recorded one
 // Only the first IDs are of samples: an allocation after the last of them maps to the sample after the recorded ones
 // even when an ID past the samples is after it
 test('allocations map to samples by the IDs of samples only', () => {
-    const allocationSamples = mapAllocationsToSamples([10, 11, 12, 13, 20], Uint32Array.of(10, 11, 12, 15), 3);
+    const { allocationSamples, sampleAllocationEnds } = mapAllocationsToSamples(
+        [10, 11, 12, 13, 20],
+        Uint32Array.of(10, 11, 12, 15),
+        3,
+        4
+    );
 
     assert.deepEqual([...allocationSamples], [0, 1, 2, 3, 3]);
+    assert.deepEqual([...sampleAllocationEnds], [1, 2, 3, 5]);
 });
 
 // A sample takes the allocations up to the largest ID recorded so far: a sample recording an ID before an earlier one,
-// or before the next allocation, takes none
+// or before the next allocation, takes none and ends where the sample before it ends
 test('samples take runs of allocations up to the largest ID recorded by them and the samples before', () => {
-    const allocationSamples = mapAllocationsToSamples([1, 2, 3, 5, 8, 9, 13], Uint32Array.of(3, 2, 9, 12), 4);
+    const { allocationSamples, sampleAllocationEnds } = mapAllocationsToSamples(
+        [1, 2, 3, 5, 8, 9, 13],
+        Uint32Array.of(3, 2, 9, 12),
+        4,
+        5
+    );
 
     assert.deepEqual([...allocationSamples], [0, 0, 0, 2, 2, 2, 4]);
+    assert.deepEqual([...sampleAllocationEnds], [3, 3, 6, 6, 7]);
 });
 
 // Recorded IDs need not ascend with samples: the last allocation is after every sample only when its ID is after
@@ -92,7 +104,7 @@ test.each([
     { name: 'with no samples', ids: [12, 21], recorded: [], samples: 0, after: false }
 ])('tells whether allocations were recorded after every sample: $name', row => {
     const sampleAllocationIds = Uint32Array.from(row.recorded);
-    const allocationSamples = mapAllocationsToSamples(row.ids, sampleAllocationIds, row.samples);
+    const { allocationSamples } = mapAllocationsToSamples(row.ids, sampleAllocationIds, row.samples, row.samples + 1);
     const lastSample = allocationSamples[allocationSamples.length - 1];
 
     assert.equal(hasAllocationsAfterSamples(row.ids, sampleAllocationIds, row.samples), row.after);

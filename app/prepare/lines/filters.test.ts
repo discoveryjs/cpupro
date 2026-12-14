@@ -35,6 +35,7 @@ test('a created timeline has no filters until they are prepared from its attribu
         sourceInfo,
         population,
         trees,
+        null,
         { work: noopWorkHandler }
     );
 

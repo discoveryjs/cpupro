@@ -553,7 +553,7 @@ function createMappedSignatureGrouping(
     line: ProfileLine,
     attribute: ProfileLineAttribute | null,
     viewport: PopulationFiltered,
-    { _mapping: mapping, nondecreasing }: ProfileLineMapping,
+    { targets, nondecreasing }: ProfileLineMapping,
     axisLine: ProfileLine,
     axisViewport: PopulationFiltered,
     axisCumulative: Float64Array,
@@ -581,7 +581,7 @@ function createMappedSignatureGrouping(
             axisAccepted,
             targetPosition: () => createTargetBinReader(axisViewport, axisCumulative, grid, true),
             targetRecords: () => nondecreasing
-                ? grouping.signatures.targetRecords(mapping, axisLine.values.length)
+                ? grouping.signatures.targetRecords(targets, axisLine.values.length)
                 : null
         }
         : null;
@@ -1255,7 +1255,7 @@ export const methods = {
         // the window of the axis line places them
         const viewport = populationBreakdown[lineMapping === null ? scope : 'populationViewport'];
         const { ranges: sourceRanges } = viewport;
-        const mappingToLine = lineMapping?._mapping ?? null;
+        const mappingToLine = lineMapping?.targets ?? null;
         const grid = binningRange(axisLine, resolveScopeViewport(null, this.context), n);
         const { total, step, skip } = grid;
         // Sums of event values go beyond 2^32

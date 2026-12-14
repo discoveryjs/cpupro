@@ -68,6 +68,7 @@ export async function createTimeline(
     axis: Axis,
     population: Population,
     sampledTreeSet: SampledTreeSet,
+    sampleAllocationIds: Uint32Array | null, // the last allocation ID every sample recorded
     options: CreateTimelineOptions
 ): Promise<TimelineLine | null> {
     const {
@@ -105,6 +106,7 @@ export async function createTimeline(
         breakdowns: [],
         mappings: Object.create(null),
         signatures: null,
+        sampleAllocationIds,
 
         // Important: The methods MUST be defined outside of the function to avoid retaining
         // the context of this function, which would prevent garbage collection of the temporary data

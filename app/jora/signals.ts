@@ -1,6 +1,7 @@
 import type { Profile } from '../prepare/profile.mjs';
 import type { ProfileLine, ProfileLineType, ProfileLineBreakdown, ProfileLineAttribute } from '../prepare/lines/types.js';
 import type { CpuProCompilationRecord, CpuProThread } from '../prepare/types.js';
+import { lowerBound } from '../prepare/computations/misc.js';
 import { getProfileOrScopeProfile } from './profile.js';
 import { intervalRuns } from '../prepare/computations/misc.js';
 import { timeIntervalEvents } from '../prepare/computations/line-mapping.js';
@@ -273,17 +274,16 @@ export function measureEventNesting(compilations: CpuProCompilationRecord[]): Ev
 }
 
 // Allocations whose stage differs from the innermost event by time nesting;
-// null when it cannot be judged (no signals, or ids do not look like 1..N)
+// null when it cannot be judged (no signals, or no window of allocations of the CPU samples)
 export function measureStageMismatches(profile: SignalsProfile): number | null {
-    const { timeline, memline, thread } = profile;
+    const { memline, thread } = profile;
     const compilations = thread?.compilations ?? [];
     const stage = memline?.attributes.find(
         (attribute): attribute is CompilationStageAttribute =>
             attribute.name === 'allocationCompilationStage'
     );
-    const mapping = timeline?.mappings.memline?._mapping;
 
-    if (!stage || !mapping || mapping.length === 0 || compilations.length === 0) {
+    if (!stage || compilations.length === 0) {
         return null;
     }
 
@@ -379,18 +379,21 @@ type SampleEvents = {
     values: ArrayLike<number>;
 };
 
+// The allocations of the CPU sample window, as counts of allocations: those with IDs up to the last allocation ID
+// the first sample records, and up to the one the last sample records; null without IDs, or when the IDs samples
+// record go backward
 export function allocationSampleWindow(profile: SignalsProfile) {
-    const mapping = profile.timeline?.mappings.memline?._mapping;
-    const first = mapping?.[0];
-    const last = mapping?.[mapping.length - 1];
-    const count = profile.memline?.values.length;
+    const sampleIds = profile.timeline?.sampleAllocationIds ?? null;
+    const allocationIds = profile.memline?.allocationIds ?? null;
 
-    if (!mapping || first === undefined || last === undefined || count === undefined ||
-        first < 0 || first > last || last > count || countInversions(mapping) > 0) {
+    if (sampleIds === null || allocationIds === null || sampleIds.length === 0 || countInversions(sampleIds) > 0) {
         return null;
     }
 
-    return { start: first, end: last };
+    return {
+        start: lowerBound(allocationIds, sampleIds[0], true),
+        end: lowerBound(allocationIds, sampleIds[sampleIds.length - 1], true)
+    };
 }
 
 // The innermost event over every sample, by the index of its name, 0 for samples out of events

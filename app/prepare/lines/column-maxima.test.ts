@@ -795,10 +795,13 @@ test('a line gives no maximums on an axis it has no positions on', async () => {
         axisLine.breakdowns[0].populationViewport
     );
 
-    // Allocations without a mapping to CPU samples, and samples mapped onto allocations out of their order
+    // Allocations without a mapping to CPU samples have no positions on the timeline; samples are on the memline at
+    // the ends of their allocations, unless mapped out of their order
     assert.equal(columnMaxima(unmapped, timeline), null);
-    assert.equal(columnMaxima(timeline, memline), null);
+    assert.notEqual(columnMaxima(timeline, memline), null);
     assert.notEqual(columnMaxima(memline, timeline), null);
+    timeline.mappings.memline.nondecreasing = false;
+    assert.equal(columnMaxima(timeline, memline), null);
 
     // Column maxima walk the events of a line by their signatures
     memline.signatures = null;

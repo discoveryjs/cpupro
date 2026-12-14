@@ -432,7 +432,8 @@ describe('measurements', () => {
         assert.deepEqual([unknown.outside, unknown.before, unknown.after], [1, 0, 1]);
     });
 
-    test('allocation boundaries remain unknown when mapped IDs exceed population', async () => {
+    // The last sample records an ID past the allocations: no allocation is after it
+    test('allocation boundaries follow the IDs samples record past the allocations', async () => {
         const { profile } = await createProfileFixture({ mapping: [1, 3, 9] });
 
         profile.memline!.attributes.push(defineAttributeValues({
@@ -443,8 +444,10 @@ describe('measurements', () => {
         }));
         const coverage = query('samplesByCompilation("memline")')(profile);
 
-        assert.equal(coverage.window, null);
+        assert.deepEqual(coverage.window, { start: 1, end: 4 });
         assert.equal(sum(coverage.categories.map(entry => entry.outside)), 4);
+        assert.equal(sum(coverage.categories.map(entry => entry.before)), 1);
+        assert.equal(sum(coverage.categories.map(entry => entry.after)), 0);
     });
 
     test('coverage uses model categories rather than frame kinds and does not require allocations', async () => {
@@ -545,8 +548,12 @@ describe('measurements', () => {
             assert.equal(await measure([1, 1, 1, 2]), 2);
         });
 
-        test('cannot be judged when ids do not look like 1..N', async () => {
-            assert.equal(await measure([1, 2, 1, 0], [1, 3, 9]), null);
+        test('is judged when the last sample records an ID past the allocations', async () => {
+            assert.equal(await measure([1, 2, 1, 0], [1, 3, 9]), 0);
+        });
+
+        test('cannot be judged when the IDs of samples go backwards', async () => {
+            assert.equal(await measure([1, 2, 1, 0], [1, 0, 4]), null);
         });
 
         describe('instant events', () => {

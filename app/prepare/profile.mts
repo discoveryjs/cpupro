@@ -143,8 +143,8 @@ export async function createProfile(data: V8CpuProfile, options?: Partial<Create
     const timeline = callStack?.timeline ?? null;
     const cpuSamplesPopulation = callStack?.population ?? null;
     const callStackSampledTreeSet = callStack?.sampledTreeSet ?? null;
-    const sampleAllocationIds = callStack?.sampleAllocationIds ?? null;
     const allocationSamples = callStack?.allocationSamples ?? null;
+    const sampleAllocationEnds = callStack?.sampleAllocationEnds ?? null;
     const {
         codes,
         codesByCallFrame,
@@ -184,12 +184,12 @@ export async function createProfile(data: V8CpuProfile, options?: Partial<Create
 
     // Create mappings between lines if both exist and allocation mapping is present
     if (memline && timeline) {
-        if (allocationSamples && sampleAllocationIds) {
+        if (allocationSamples && sampleAllocationEnds) {
             const { memlineToTimeline, timelineToMemline } = createLineMapping(
                 memline,
                 allocationSamples,
                 timeline,
-                sampleAllocationIds
+                sampleAllocationEnds
             );
 
             memline.mappings.timeline = memlineToTimeline;
@@ -424,15 +424,19 @@ async function createCallStackTimeline(
         )
         : sampleAllocationIds;
 
-    // The CPU sample of every allocation, among the samples of the timeline before the sample after the profile
+    // The CPU sample of every allocation, among the samples of the timeline before the sample after the profile,
+    // and the end of the allocations of every sample
     const recordedSampleCount = afterProfileSample
         ? sampleNodes.length - 1
         : sampleNodes.length;
-    const allocationSamples = allocationIds !== null && timelineAllocationIds !== null
+    const { allocationSamples, sampleAllocationEnds } = allocationIds !== null && timelineAllocationIds !== null
         ? await work('map allocations to CPU samples', () =>
-            mapAllocationsToSamples(allocationIds, timelineAllocationIds, recordedSampleCount)
+            mapAllocationsToSamples(allocationIds, timelineAllocationIds, recordedSampleCount, sampleNodes.length)
         )
-        : null;
+        : {
+            allocationSamples: null,
+            sampleAllocationEnds: null
+        };
 
     // attach root GC node samples to previous call stack;
     // this operation produces new nodes
@@ -533,6 +537,7 @@ async function createCallStackTimeline(
             axis,
             cpuSamplesPopulation,
             callStackSampledTreeSet,
+            timelineAllocationIds,
             { work }
         )
         : null;
@@ -553,8 +558,8 @@ async function createCallStackTimeline(
         timeline,
         population: cpuSamplesPopulation,
         sampledTreeSet: callStackSampledTreeSet,
-        sampleAllocationIds: timelineAllocationIds,
         allocationSamples,
+        sampleAllocationEnds,
         callFrameCodes
     };
 }

@@ -30,7 +30,8 @@ export const compilationPopulation = `
 
 export const signalWindows = `
     $origin: timeline.axisStart or 0;
-    $ids: timeline.mappings.memline._mapping;
+    $ids: timeline.sampleAllocationIds;
+    $allocationIds: memline.allocationIds;
     $events: thread.compilations;
     $timed: $events.[tm != null];
     $ranged: $events.[
@@ -46,7 +47,7 @@ export const signalWindows = `
         },
         {
             title: 'Allocations', count: memline.sourceInfo.samples, time: null,
-            ids: memline ? { start: 0, end: memline.sourceInfo.samples } : null
+            ids: $allocationIds ? { start: $allocationIds[0], end: $allocationIds[-1] } : null
         },
         {
             title: 'Compilation events', count: $events.size(),
@@ -87,22 +88,22 @@ export const signalMeasurements = [
     {
         title: 'Inversions of the mapping allocation -> sample', when: 'timeline and memline',
         definition: 'Number of adjacent mapping entries going backwards.',
-        data: 'memline.mappings.timeline._mapping | { value: inversions(), of: size() }'
+        data: 'memline.mappings.timeline.targets | { value: inversions(), of: size() }'
     },
     {
-        title: 'Inversions of the mapping sample -> allocation', when: 'timeline and memline',
-        definition: 'Number of adjacent mapping entries going backwards.',
-        data: 'timeline.mappings.memline._mapping | { value: inversions(), of: size() }'
+        title: 'Inversions of the allocation IDs of samples', when: 'timeline and memline',
+        definition: 'Number of adjacent last allocation IDs recorded by CPU samples going backwards.',
+        data: 'timeline.sampleAllocationIds | { value: inversions(), of: size() }'
     },
     {
         title: 'Allocations before the first sample', when: 'timeline and memline',
-        definition: 'Assumes allocation ids 1..N; unknown if the mapping is absent, inverted or exceeds N.',
+        definition: 'Allocations up to the last allocation ID the first CPU sample records; unknown without allocation IDs or when the IDs of samples go backwards.',
         data: `$window: allocationSampleWindow();
             { value: $window ? $window.start : null, of: memline.sourceInfo.samples }`
     },
     {
         title: 'Allocations after the last sample', when: 'timeline and memline',
-        definition: 'Assumes allocation ids 1..N; unknown if the mapping is absent, inverted or exceeds N.',
+        definition: 'Allocations after the last allocation ID the last CPU sample records; unknown without allocation IDs or when the IDs of samples go backwards.',
         data: `$window: allocationSampleWindow(); $total: memline.sourceInfo.samples;
             { value: $window ? $total - $window.end : null, of: $total }`
     },

@@ -180,6 +180,12 @@ export async function createMemline(
         createEventClasses(allocationSizes.length, attributes.filter(hasEventFilter))
     );
 
+    // The IDs of allocations are kept as the input gives them; the IDs of a JSON input become the 32-bit IDs
+    // the CPU samples record
+    const allocationIds = Array.isArray(_cpuproAllocationIds)
+        ? Uint32Array.from(_cpuproAllocationIds)
+        : _cpuproAllocationIds ?? null;
+
     const range = new RangeSelection({ name: 'cumulative-allocated-bytes', unit: 'bytes' })
         .view({ start: 0, end: totalAllocationSize });
     const line: ProfileMemline = {
@@ -206,6 +212,7 @@ export async function createMemline(
         breakdowns: [],
         mappings: Object.create(null),
         signatures: null,
+        allocationIds,
         compilationOwners: compilationAttributes.owners,
 
         // Important: The methods MUST be defined outside of the function to avoid retaining

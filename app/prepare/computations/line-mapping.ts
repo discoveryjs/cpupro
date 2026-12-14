@@ -57,7 +57,7 @@ export function timeIntervalEvents(intervals: readonly TimeInterval[], line: Pro
     }
 
     if (relation !== null) {
-        const mapping = relation._mapping;
+        const mapping = relation.targets;
         let previousSample = 0;
         let previousAllocation = 0;
 
@@ -97,7 +97,7 @@ export function mapLineRanges(source: ProfileLine, target: ProfileLine, ranges: 
     const timePositions = lineEventPositions(time);
     const allocationStarts = allocationPositions.starts;
     const timeStarts = timePositions.starts;
-    const mapping = relation._mapping;
+    const mapping = relation.targets;
     const sourceRanges = source.range.frame.rebase(ranges);
     const result: { start: number; end: number }[] = [];
 
@@ -135,19 +135,22 @@ export function mapLineRanges(source: ProfileLine, target: ProfileLine, ranges: 
     return target.range.frame.resolve(normalizeRanges(result));
 }
 
-// The CPU sample of every allocation: the first sample whose last allocation ID is at or after the allocation's ID.
-// Only the first `sampleCount` IDs are of samples; an allocation after the last of them maps to the next index.
-// Allocation IDs ascend, so a sample takes the run of allocations up to the largest last allocation ID of the samples
-// so far, beyond the runs of the samples before it
+// The CPU sample of every allocation: the first sample whose last allocation ID is at or after the allocation's ID,
+// and the end of the allocations of every sample: the allocations of a sample are those from the end of the sample
+// before it. Only the first `recordedSampleCount` IDs are of samples; an allocation after the last of them maps to
+// the next index, and the samples from it end with all allocations. Allocation IDs ascend, so a sample takes the run
+// of allocations up to the largest last allocation ID of the samples so far, beyond the runs of the samples before it
 // PERF: The runs are found by searching the allocation IDs for every sample and filled, rather than by a pass over
 // the tens of millions of allocations comparing each with a sample
 export function mapAllocationsToSamples(
     allocationIds: AllocationIdVector,
     sampleAllocationIds: Uint32Array,
+    recordedSampleCount: number,
     sampleCount: number
 ) {
     const allocationSamples = new Uint32Array(allocationIds.length);
-    const recordedSamples = Math.min(sampleAllocationIds.length, sampleCount);
+    const sampleAllocationEnds = new Uint32Array(sampleCount).fill(allocationIds.length);
+    const recordedSamples = Math.min(sampleAllocationIds.length, recordedSampleCount);
     let lastId = -1;
     let start = 0;
 
@@ -160,11 +163,16 @@ export function mapAllocationsToSamples(
             allocationSamples.fill(sample, start, end);
             start = end;
         }
+
+        sampleAllocationEnds[sample] = start;
     }
 
     allocationSamples.fill(recordedSamples, start);
 
-    return allocationSamples;
+    return {
+        allocationSamples,
+        sampleAllocationEnds
+    };
 }
 
 // Whether allocations were recorded after every sample: every sample records an ID and the last allocation's ID is
@@ -190,13 +198,13 @@ export function hasAllocationsAfterSamples(
     return true;
 }
 
-// Mappings between the memline and the timeline: the CPU sample of every allocation, and the last allocation ID
-// of every CPU sample
+// Mappings between the memline and the timeline in their events: the CPU sample of every allocation, and the end
+// of the allocations of every CPU sample. Both never decrease, the runs of allocations follow the samples
 export function createLineMapping(
     memline: ProfileLine,
     allocationSamples: Uint32Array,
     timeline: ProfileLine,
-    sampleAllocationIds: Uint32Array
+    sampleAllocationEnds: Uint32Array
 ): {
     memlineToTimeline: ProfileLineMapping,
     timelineToMemline: ProfileLineMapping
@@ -204,16 +212,14 @@ export function createLineMapping(
     const memlineToTimeline = {
         line: timeline,
         inverse: null as unknown as ProfileLineMapping,
-        _mapping: allocationSamples,
-        // The sample cursor of mapAllocationsToSamples() never moves backward
+        targets: allocationSamples,
         nondecreasing: true
     };
     const timelineToMemline = {
         line: memline,
         inverse: null as unknown as ProfileLineMapping,
-        _mapping: sampleAllocationIds,
-        // Recorded allocation IDs, not ordered by construction
-        nondecreasing: false
+        targets: sampleAllocationEnds,
+        nondecreasing: true
     };
 
     memlineToTimeline.inverse = timelineToMemline;

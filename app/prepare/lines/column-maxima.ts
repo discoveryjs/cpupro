@@ -825,7 +825,7 @@ export function getLineColumnMaxima(
     let maxima = byAxis.get(axisViewport);
 
     if (maxima === undefined) {
-        maxima = new LineColumnMaxima(line, viewport, axisLine, axisViewport, mapping?._mapping ?? null);
+        maxima = new LineColumnMaxima(line, viewport, axisLine, axisViewport, mapping?.targets ?? null);
         byAxis.set(axisViewport, maxima);
     }
 

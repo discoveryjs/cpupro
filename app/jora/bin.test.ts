@@ -1243,7 +1243,7 @@ test('mapped allocation bins leave out allocations recorded after the last sampl
     const [row] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
     const [total] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 1);
 
-    assert.deepEqual([...source.mappings.timeline._mapping], [0, 1, 2, 3]);
+    assert.deepEqual([...source.mappings.timeline.targets], [0, 1, 2, 3]);
     assert.equal(row.value, 12);
     assert.equal(total.value, 12);
 });
@@ -1309,7 +1309,7 @@ test('allocations of unmapped targets and of targets past the axis add nothing t
         new Uint32Array([0, 0, 0, 1, 2])
     );
 
-    source.mappings.timeline._mapping = new Uint32Array([0, 3, 0xffffffff, 1, 2]);
+    source.mappings.timeline.targets = new Uint32Array([0, 3, 0xffffffff, 1, 2]);
     source.mappings.timeline.nondecreasing = false;
 
     const [bins] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
@@ -1347,7 +1347,7 @@ test.each([
         axis.signatures = new EventSignatures(axis);
     }
 
-    source.mappings.timeline._mapping = new Proxy(source.mappings.timeline._mapping, {
+    source.mappings.timeline.targets = new Proxy(source.mappings.timeline.targets, {
         get(target, property) {
             if (typeof property === 'string' && /^\d+$/.test(property)) {
                 reads.add(Number(property));
@@ -1999,7 +1999,7 @@ test.each([1, 10])('aggregations over a recorded grid read events only at its ed
 
     viewport.population.values = counted(viewport.population.values);
     source.values = viewport.population.values;
-    source.mappings.timeline._mapping = counted(source.mappings.timeline._mapping);
+    source.mappings.timeline.targets = counted(source.mappings.timeline.targets);
     selectTypes(Uint8Array.of(1, 0, 1));
 
     for (const aggregate of aggregations) {

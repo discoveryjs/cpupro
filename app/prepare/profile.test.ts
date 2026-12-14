@@ -171,8 +171,8 @@ describe('profile breakdowns', () => {
             _cpuproAllocationSizes: [16, 32, 48, 64]
         };
         const profile = await createProfile(data, { work: noopWorkHandler });
-        const sampleToAllocation = profile.timeline!.mappings.memline._mapping;
-        const allocationToSample = profile.memline!.mappings.timeline._mapping;
+        const sampleToAllocation = profile.timeline!.mappings.memline.targets;
+        const allocationToSample = profile.memline!.mappings.timeline.targets;
 
         assert.deepEqual([...sampleToAllocation], [1, 2, 4]);
         assert.deepEqual([...allocationToSample], [0, 1, 2, 2]);
@@ -298,8 +298,12 @@ describe('profile breakdowns', () => {
         assert.equal(selfValue(stack, 'categories', 'unknown'), 112);
         assert.deepEqual([...timeline.population.values], [10, 10, 10, 0]);
         assert.equal(selfValue(timeline, 'callFrames', '(after profile end)'), 0);
-        assert.deepEqual([...profile.memline!.mappings.timeline._mapping], [0, 1, 3, 3]);
-        assert.deepEqual([...profile.timeline!.mappings.memline._mapping], [1, 2, 2]);
+        assert.deepEqual([...profile.memline!.mappings.timeline.targets], [0, 1, 3, 3]);
+        // The allocations of a sample end where the next ones start, those after the profile at the end
+        assert.deepEqual([...profile.timeline!.mappings.memline.targets], [1, 2, 2, 4]);
+        // The IDs stay the data of the lines
+        assert.deepEqual([...profile.timeline!.sampleAllocationIds!], [1, 2, 2]);
+        assert.deepEqual([...profile.memline!.allocationIds!], [1, 2, 3, 4]);
     });
 
     test.each([

@@ -145,9 +145,9 @@ export type ProfileLineMethods = {
 export type ProfileLineMapping = {
     line: ProfileLine;
     inverse: ProfileLineMapping;
-    // Target of every event; an event after the recorded targets maps to their count, e.g. an allocation
+    // The target event of every event; an event after the recorded targets maps to their count, e.g. an allocation
     // recorded after the last CPU sample maps to the sample of no time a profile ends with
-    _mapping: Uint32Array;
+    targets: Uint32Array;
     // Targets never decrease along the events, so events with targets in a range are one interval
     nondecreasing: boolean;
 };
@@ -202,11 +202,13 @@ export type ProfileLine = {
 export type TimelineLine = ProfileLine & {
     type: 'timeline';
     kind: 'time';
+    sampleAllocationIds: Uint32Array | null; // the last allocation ID every sample recorded, of the samples recording one
 };
 
 export type ProfileMemline = ProfileLine & {
     type: 'memline';
     kind: 'memory';
+    allocationIds: Uint32Array | Float64Array | null; // the ID of every allocation, ascending
     compilationOwners: CompilationOwners | null;
 };
 
