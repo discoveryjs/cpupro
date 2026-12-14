@@ -1,3 +1,4 @@
+import { scriptColumns, scriptSummaries } from './scripts-common.js';
 import { sessionExpandState, valueCols } from './common.js';
 import { heapSnapshotHoldersExpand } from './default-page/heap-snapshot.js';
 
@@ -40,6 +41,30 @@ const pageContent = [
             ] }
         ],
         content: 'script-source:script'
+    },
+
+    {
+        view: 'expand',
+        when: 'script',
+        className: 'trigger-outside',
+        // The entry of the script in its thread holds its compilation; an original of a source map has none
+        data: '$script: script; #.scope.profile.thread.scripts[=> script = $script] or { $script, compilation: null }',
+        ...sessionExpandState('module-script', false),
+        header: [
+            'text:"Script"',
+            { view: 'block', className: 'text-divider' },
+            'text:script.url or "(anonymous script)"'
+        ],
+        // The script is parsed for its functions when the section is expanded, as on the scripts page
+        content: {
+            view: 'context',
+            data: '[$].parseScriptSources()',
+            content: {
+                view: 'table',
+                data: scriptSummaries,
+                cols: scriptColumns
+            }
+        }
     },
 
     {

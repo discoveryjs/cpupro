@@ -273,7 +273,7 @@ test('UTF chars column counts non-Latin-1 code points and sorts missing source l
     const sorted = query(`sort(${column.sorting})`)(rows);
     const text = query(column.content.slice('text-numeric:'.length));
 
-    assert.deepEqual(counts, [null, 0, 2, 0, 0]);
+    assert.deepEqual(counts, [undefined, 0, 2, 0, 0]);
     assert.equal(sorted[0], rows[2]);
     assert.equal(sorted.at(-1), rows[0]);
     assert.deepEqual(counts.map(count => text(count)), ['Unavailable', 0, 2, 0, 0]);
