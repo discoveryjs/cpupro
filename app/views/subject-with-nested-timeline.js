@@ -11,7 +11,7 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
         $subtree: $tree.subtreeSamples($subject);
         $selector: $subtree.sampleSelector;
         $metricsSource: $scopeLine.primaryBreakdown().categories.all.nodes;
-        $getCategory: $subject.marker('category') ? =>$ : =>category;
+        $getCategory: $subject.marker('category') ? =>$ : =>category or callFrame.category;
 
         {
             profile: $scopeLine.profile,

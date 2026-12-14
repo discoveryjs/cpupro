@@ -112,6 +112,12 @@ export const methods = {
         };
     },
 
+    // The position of a location in its script as the loc of a call frame, ":line:column" as V8 counts them
+    locationLoc: `
+        scriptOffset != -1 and scriptOffset.offsetToLineColumn(callFrame)
+            |? ":" + line + ":" + column : ""
+    `,
+
     jsBeautify: performJSBeautify,
     jsBeautifyRanges(source: string, options) {
         const ranges: { range: [number, number], content: string }[] = [];

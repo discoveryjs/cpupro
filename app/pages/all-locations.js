@@ -49,6 +49,11 @@ discovery.page.define('locations', [
                                 header: 'Location in source',
                                 sorting: false,
                                 content: 'location-source:entry'
+                            },
+                            {
+                                header: '',
+                                sorting: false,
+                                content: 'link{ href: entry.marker("call-frame-position").href, text: "location →" }'
                             }
                         ]
                     }),

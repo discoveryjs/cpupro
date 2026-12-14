@@ -5,7 +5,7 @@ import { CpuProCallFrame, CpuProLocation, CpuProCategory, CpuProModule, CpuProOw
 
 export default (function({ defineObjectMarker, addQueryMethods, addQueryAssertions, setPrepare }) {
     defineObjectMarker<CpuProCallFrame>('call-frame', { ref: 'id', title: 'name', page: 'call-frame' });
-    defineObjectMarker<CpuProLocation>('call-frame-position', { /* ref: 'id', */ title: 'scriptOffset' });
+    defineObjectMarker<CpuProLocation>('call-frame-position', { ref: 'id', title: 'scriptOffset', page: 'location' });
     defineObjectMarker<CpuProModule>('module', { ref: 'id', title: (module) => module.name || module.path, page: 'module' });
     defineObjectMarker<CpuProPackage>('package', { ref: 'id', title: 'name', page: 'package' });
     defineObjectMarker<CpuProCategory>('category', { ref: 'name', title: 'name', page: 'category' });
