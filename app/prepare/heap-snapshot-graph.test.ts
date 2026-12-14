@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
     NO_NODE,
-    computeDistances,
     computeDominatorTree,
     computeFirstEdges,
     computeRetainers,
+    computeShortestPaths,
     edgeOwner,
     inheritValues,
     KeyPaths,
@@ -268,7 +268,7 @@ test('the dominator tree takes strong edges, nodes out of reach retain themselve
     assert.deepEqual(dominators, new Uint32Array([NO_NODE, 0, 0, 0, 3, 4, NO_NODE]));
     assert.deepEqual(retainedSizes, new Float64Array([63, 2, 4, 56, 48, 32, 64]));
     assert.deepEqual(
-        computeDistances(firstEdges, toNodes, edgeTypes, WEAK),
+        computeShortestPaths(firstEdges, toNodes, edgeTypes, WEAK, new Uint32Array(7), 1).distances,
         new Uint32Array([0, 1, 1, 2, 3, 4, NO_NODE])
     );
 });
@@ -347,5 +347,61 @@ test('holders, groups and paths of nodes of random graphs are inherited along th
 
         assert.deepEqual(byGivenDominators.holders, inherited.holders, `${name}, holders by given dominators`);
         assert.deepEqual(byGivenDominators.groups, inherited.groups, `${name}, groups by given dominators`);
+    }
+});
+
+// A node is via the holder of its nearest node held by a function (a holder from 2 on, the root's is 1) on its
+// shortest path from the root, the path of the first edges reaching nodes in a breadth-first order; holders via
+// shortest paths come with the distances
+test('holders via shortest paths of nodes of random graphs come with their distances', () => {
+    const graphs = randomGraphs();
+
+    for (let i = 0; i < graphs.length; i++) {
+        const graph = graphs[i];
+        const { name, targets, firstEdges, toNodes, edgeTypes, selfSizes } = graph;
+        const nodeCount = targets.length;
+        const inherited = inheritedValuesOf(graph);
+
+        computeDominatorTree(firstEdges, toNodes, edgeTypes, WEAK, selfSizes, inherited);
+
+        const { distances, viaHolders } = computeShortestPaths(firstEdges, toNodes, edgeTypes, WEAK, inherited.holders, 2);
+        const parents = new Array(nodeCount).fill(-1);
+        const queue = [0];
+
+        parents[0] = 0;
+
+        for (let q = 0; q < queue.length; q++) {
+            const node = queue[q];
+
+            for (let j = 0; j < targets[node].length; j++) {
+                const target = targets[node][j];
+
+                if (edgeTypes[firstEdges[node] + j] !== WEAK && parents[target] === -1) {
+                    parents[target] = node;
+                    queue.push(target);
+                }
+            }
+        }
+
+        for (let node = 0; node < nodeCount; node++) {
+            const reached = parents[node] !== -1;
+            let via = node;
+            let distance = 0;
+
+            while (via !== 0 && parents[via] !== -1 && inherited.holders[via] < 2) {
+                via = parents[via];
+            }
+
+            for (let path = node; path !== 0 && parents[path] !== -1; path = parents[path]) {
+                distance++;
+            }
+
+            const expectedDistance = reached
+                ? distance
+                : NO_NODE;
+
+            assert.equal(distances[node], expectedDistance, `${name}, distance of node ${node}`);
+            assert.equal(viaHolders[node], inherited.holders[via], `${name}, via holder of node ${node}`);
+        }
     }
 });

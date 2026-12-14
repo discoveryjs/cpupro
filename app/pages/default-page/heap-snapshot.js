@@ -98,6 +98,17 @@ const holdersTable = filtered({
     cols: holderCols
 });
 
+// The objects the root holds alone by the functions they are kept via on their shortest paths from the root
+const rootViaTable = filtered({
+    view: 'table',
+    data: 'breakdown.rootVia.[samples].numericSort(=>-selfValue)',
+    limit: 15,
+    cols: [
+        { header: 'Via function', content: 'text:"(root) via " + #.heapSnapshot.holders[index].name' },
+        ...holderCols.slice(1)
+    ]
+});
+
 // A class selects its objects for the holders, alone or with others
 const classFilterCol = {
     header: 'Holders',
@@ -346,6 +357,14 @@ export const heapSnapshotSummary = {
             view: 'expand',
             header: 'text:"Functions"',
             content: holdersTable
+        },
+        {
+            view: 'expand',
+            header: 'text:"(root) via a shortest path"',
+            content: [
+                'md:"The objects held by `(root)` by the function they are kept via: the holder of the nearest object held by a function on a shortest path to them from the root. A shortest path keeps an object, but not alone: no function holds it alone, as several paths from the roots reach it."',
+                rootViaTable
+            ]
         },
         ...objectGroups,
         'h2:"Types"',

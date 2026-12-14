@@ -7,7 +7,7 @@ import type { ProfileScriptsMap } from './preprocessing/scripts.js';
 import { exposeGetters } from './computations/misc.js';
 import { createSampledTreeSet, type SampledTreeSet } from './computations/sampled-tree-set.js';
 import {
-    computeDistances,
+    computeShortestPaths,
     computeDominatorTree,
     computeFirstEdges,
     computeRetainers,
@@ -18,6 +18,7 @@ import {
 } from './heap-snapshot-graph.js';
 import { classRetainingPaths, createClassTree, type HeapSnapshotClassTree } from './heap-snapshot-class-tree.js';
 import {
+    FUNCTION_HOLDERS,
     UNKNOWN_HOLDER,
     createHolder,
     createHolderBreakdown,
@@ -108,7 +109,7 @@ export class HeapSnapshot {
         nodePaths: Uint32Array;
     } | null = null;
     #classTree: HeapSnapshotClassTree | null = null;
-    #distances: Uint32Array | null = null;
+    #shortestPaths: ReturnType<typeof computeShortestPaths> | null = null;
     #breakdown: ReturnType<typeof createHolderBreakdown> | null = null;
     #groups: {
         largestObjects?: number[];
@@ -167,6 +168,7 @@ export class HeapSnapshot {
             'retainedSizes',
             'nodeHolders',
             'distances',
+            'viaHolders',
             'breakdown',
             'largestObjects',
             'duplicateStrings',
@@ -262,16 +264,28 @@ export class HeapSnapshot {
 
     // Per node: the number of strong edges on a shortest path from the root, NO_NODE out of reach
     get distances(): Uint32Array {
-        if (this.#distances === null) {
-            this.#distances = computeDistances(
+        return this.#getShortestPaths().distances;
+    }
+
+    // Per node: the holder of the nearest object held by a function on its shortest path from the root, its own
+    // holder when it has one. An object the root holds alone in the dominator tree is still kept via a function
+    get viaHolders(): Uint32Array {
+        return this.#getShortestPaths().viaHolders;
+    }
+
+    #getShortestPaths() {
+        if (this.#shortestPaths === null) {
+            this.#shortestPaths = computeShortestPaths(
                 this.firstEdges,
                 this.edges.columns.to_node as Uint32Array,
                 this.edges.columns.type as Uint8Array,
-                this.#weakEdgeType()
+                this.#weakEdgeType(),
+                this.nodeHolders,
+                FUNCTION_HOLDERS
             );
         }
 
-        return this.#distances;
+        return this.#shortestPaths;
     }
 
     // A snapshot may come with its dominator tree, the columns of the immediate dominator of every node (its index,

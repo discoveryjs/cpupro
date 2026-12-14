@@ -443,6 +443,32 @@ test('objects of a heap snapshot by their holders', async () => {
     );
 });
 
+// The array holds Foo's string too, so the root holds it alone, while its shortest path from the root passes Foo:
+// it's held by the root via Foo
+test('objects a heap snapshot\'s root holds, by the holders they are kept via', async () => {
+    const snapshot = JSON.parse(locatedHeapSnapshotText);
+
+    snapshot.snapshot.edge_count++;
+    snapshot.nodes[34] = 1;
+    snapshot.edges.push(1, 0, 12);
+
+    const heapSnapshot = (await prepareData(await decodeHeapSnapshot(bytesOf(JSON.stringify(snapshot))))).heapSnapshots[0];
+    const { objects, breakdown } = heapSnapshot;
+    const rootVia = () => breakdown.rootVia
+        .filter(entry => entry.samples > 0)
+        .map(({ index, samples, selfValue }) => [heapSnapshot.holders[index].name, samples, selfValue]);
+
+    assert.equal(objects[2].holder.name, '(root)');
+    assert.equal(heapSnapshot.holders[heapSnapshot.viaHolders[2]], objects[1].holder);
+    assert.deepEqual(rootVia(), [['Foo', 1, 24]]);
+
+    breakdown.groupFilter.setSelection('include', ['other']);
+    assert.deepEqual(rootVia(), [['Foo', 1, 24]]);
+
+    breakdown.classFilter.setSelection('include', [String(heapSnapshot.classes.find(nodeClass => nodeClass.name === '(array)')!.index)]);
+    assert.deepEqual(rootVia(), []);
+});
+
 // The class filter selects the objects of classes: the strings of the snapshot are held by Foo and by the root
 test('objects of a heap snapshot by their holders, of a class', async () => {
     const heapSnapshot = (await prepareData(await decodeHeapSnapshot(bytesOf(locatedHeapSnapshotText)))).heapSnapshots[0];

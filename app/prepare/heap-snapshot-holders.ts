@@ -6,7 +6,7 @@ import type { CpuProCallFrame, CpuProCategory, CpuProModule, CpuProPackage, CpuP
 import { ProfileScriptsMap } from './preprocessing/scripts.js';
 import { SetAttributeFilter, type FilterOption } from './computations/attribute-filter.js';
 import { Population, PopulationFiltered } from './computations/population.js';
-import { defineEventClassIds } from './computations/population-filter.js';
+import { defineEventClassIds, type EventClasses } from './computations/population-filter.js';
 import { createSampleBreakdown } from './computations/metrics.js';
 import { DETACHED_TREE_GROUP, DUPLICATE_STRING_GROUP } from './heap-snapshot-groups.js';
 
@@ -17,7 +17,7 @@ import { DETACHED_TREE_GROUP, DUPLICATE_STRING_GROUP } from './heap-snapshot-gro
 // of the snapshot's locations
 export const ROOT_HOLDER = 0;
 export const UNKNOWN_HOLDER = 1;
-const FUNCTION_HOLDERS = 2;
+export const FUNCTION_HOLDERS = 2;
 
 // A holder: a function by its name and its location in a module, or the root or the unknown holder of no location
 export type HeapSnapshotHolder = {
@@ -232,17 +232,23 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
     const values = selfSizes instanceof Uint32Array
         ? selfSizes
         : Uint32Array.from(selfSizes);
+    const eventClasses = nodeEventClasses(snapshot);
     const population = new Population(
         snapshot.nodeHolders,
         values,
         trees.source.sourceIdToNode.length,
         undefined,
-        nodeEventClasses(snapshot)
+        eventClasses
     );
     const populationFiltered = new PopulationFiltered(population);
     const { recomputeMetrics, dimensions } = createSampleBreakdown(populationFiltered, trees.sampledTrees);
-    const classFilter = createClassFilter(snapshot, populationFiltered);
-    const groupFilter = createGroupFilter(snapshot, populationFiltered);
+    // the values of classes and groups the filters accept, null for all
+    const acceptance: FilterAcceptance = {
+        classes: null,
+        groups: null
+    };
+    const classFilter = createClassFilter(snapshot, populationFiltered, acceptance);
+    const groupFilter = createGroupFilter(snapshot, populationFiltered, acceptance);
     const breakdown = {
         population,
         populationFiltered,
@@ -252,6 +258,8 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
     } as HeapSnapshotHolderBreakdown;
 
     let holders: WeakRef<HeapSnapshotHolderEntry[]> | null = null;
+    let rootVia: WeakRef<HeapSnapshotHolderEntry[]> | null = null;
+    let rootViaSums: ReturnType<typeof sumRootVia> | null = null;
 
     for (let i = 0; i < dimensions.length; i++) {
         breakdown[trees.dimensions[i]] = dimensions[i];
@@ -259,6 +267,7 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
 
     populationFiltered.subscribe(() => {
         holders = null;
+        rootVia = null;
     });
 
     Object.defineProperty(breakdown, 'holders', {
@@ -275,13 +284,145 @@ export function createHolderBreakdown(snapshot: HeapSnapshot, trees: SampledTree
         }
     });
 
+    Object.defineProperty(breakdown, 'rootVia', {
+        enumerable: true,
+        get() {
+            let entries = rootVia?.deref();
+
+            if (entries === undefined) {
+                rootViaSums ??= sumRootVia(snapshot, eventClasses);
+                entries = rootViaEntries(snapshot, rootViaSums, eventClasses.events, acceptance);
+                rootVia = new WeakRef(entries);
+            }
+
+            return entries;
+        }
+    });
+
     return breakdown;
+}
+
+type FilterAcceptance = {
+    classes: Uint8Array | null;
+    groups: Uint8Array | null;
+};
+
+// The objects held by the root of a size by the holders of the nearest held objects on their shortest paths from
+// the root, and by their event classes: per pair of a holder and an event class, the number of objects and the sum
+// of their self sizes. PERF: The filters accept event classes, so the objects via a holder under the filters are
+// the sums of the accepted pairs rather than a pass over tens of millions of objects. Objects are ordered by their
+// holders by a counting sort, a holder's objects are then summed by event class into a vector of event classes
+function sumRootVia(snapshot: HeapSnapshot, eventClasses: EventClasses) {
+    const { nodeHolders, viaHolders } = snapshot;
+    const selfSizes = snapshot.nodes.columns.self_size;
+    const { keys } = eventClasses;
+    const holderCount = snapshot.holders.length;
+    const nodeCount = nodeHolders.length;
+    const firstObjects = new Uint32Array(holderCount + 1);
+    const classCounts = new Uint32Array(eventClasses.events.length);
+    const classSizes = new Float64Array(eventClasses.events.length);
+    const pairHolders: number[] = [];
+    const pairClasses: number[] = [];
+    const pairCounts: number[] = [];
+    const pairSizes: number[] = [];
+    const isRootVia = (node: number) =>
+        nodeHolders[node] === ROOT_HOLDER && viaHolders[node] >= FUNCTION_HOLDERS && selfSizes[node] > 0;
+
+    for (let i = 0; i < nodeCount; i++) {
+        if (isRootVia(i)) {
+            firstObjects[viaHolders[i] + 1]++;
+        }
+    }
+
+    for (let i = 0; i < holderCount; i++) {
+        firstObjects[i + 1] += firstObjects[i];
+    }
+
+    const objects = new Uint32Array(firstObjects[holderCount]);
+    const nextObjects = firstObjects.slice(0, holderCount);
+
+    for (let i = 0; i < nodeCount; i++) {
+        if (isRootVia(i)) {
+            objects[nextObjects[viaHolders[i]]++] = i;
+        }
+    }
+
+    for (let holder = FUNCTION_HOLDERS; holder < holderCount; holder++) {
+        const end = firstObjects[holder + 1];
+        const firstPair = pairClasses.length;
+
+        for (let i = firstObjects[holder]; i < end; i++) {
+            const object = objects[i];
+            const eventClass = keys[object];
+
+            if (classCounts[eventClass] === 0) {
+                pairClasses.push(eventClass);
+            }
+
+            classCounts[eventClass]++;
+            classSizes[eventClass] += selfSizes[object];
+        }
+
+        // the vectors of event classes are cleared by the pairs of the holder
+        for (let i = firstPair; i < pairClasses.length; i++) {
+            const eventClass = pairClasses[i];
+
+            pairHolders.push(holder);
+            pairCounts.push(classCounts[eventClass]);
+            pairSizes.push(classSizes[eventClass]);
+            classCounts[eventClass] = 0;
+            classSizes[eventClass] = 0;
+        }
+    }
+
+    return {
+        holders: Uint32Array.from(pairHolders),
+        classes: Uint32Array.from(pairClasses),
+        counts: Uint32Array.from(pairCounts),
+        sizes: Float64Array.from(pairSizes)
+    };
+}
+
+// The entries of the holders the root's objects are kept via, of the event classes the filters accept: the class
+// and the groups of an event class are those of its first object
+function rootViaEntries(
+    snapshot: HeapSnapshot,
+    sums: ReturnType<typeof sumRootVia>,
+    events: Uint32Array, // per event class: its first object
+    acceptance: FilterAcceptance
+) {
+    const { nodeClasses, nodeGroups } = snapshot;
+    const entries: HeapSnapshotHolderEntry[] = new Array(snapshot.holders.length);
+
+    for (let i = 0; i < entries.length; i++) {
+        entries[i] = {
+            index: i,
+            samples: 0,
+            selfValue: 0
+        };
+    }
+
+    for (let i = 0; i < sums.holders.length; i++) {
+        const firstObject = events[sums.classes[i]];
+        const accepted =
+            (acceptance.classes === null || acceptance.classes[nodeClasses[firstObject]] === 1) &&
+            (acceptance.groups === null || acceptance.groups[nodeGroups[firstObject]] === 1);
+
+        if (accepted) {
+            const entry = entries[sums.holders[i]];
+
+            entry.samples += sums.counts[i];
+            entry.selfValue += sums.sizes[i];
+        }
+    }
+
+    return entries;
 }
 
 // A filter of objects by their groups: objects of detached DOM trees, duplicate strings and the other objects.
 // An object may be in several groups, then it's accepted by any of them. Objects are events of event classes
 // by their groups too, so the population accepts their records by class
-function createGroupFilter(snapshot: HeapSnapshot, population: PopulationFiltered) {
+function createGroupFilter(snapshot: HeapSnapshot, population: PopulationFiltered, acceptance: FilterAcceptance) {
     const groupOptions: [key: string, label: string, group: number][] = [
         ['other', 'Other objects', 0],
         ['detached', 'Detached DOM trees', DETACHED_TREE_GROUP],
@@ -312,6 +453,7 @@ function createGroupFilter(snapshot: HeapSnapshot, population: PopulationFiltere
             }
         }
 
+        acceptance.groups = accepts;
         population.filter.set({
             key: 'group',
             domain: 'event',
@@ -326,7 +468,7 @@ function createGroupFilter(snapshot: HeapSnapshot, population: PopulationFiltere
 
 // A filter of objects by their classes: an option per class of objects, keyed by the index of the class. Objects
 // are events of their classes' event classes, so the population accepts their records by class
-function createClassFilter(snapshot: HeapSnapshot, population: PopulationFiltered) {
+function createClassFilter(snapshot: HeapSnapshot, population: PopulationFiltered, acceptance: FilterAcceptance) {
     const { classes, nodeClasses } = snapshot;
     const options: FilterOption[] = [];
 
@@ -352,6 +494,7 @@ function createClassFilter(snapshot: HeapSnapshot, population: PopulationFiltere
             }
         }
 
+        acceptance.classes = accepts;
         population.filter.set({
             key: 'class',
             domain: 'event',
@@ -371,6 +514,7 @@ export type HeapSnapshotHolderBreakdown = {
     groupFilter: SetAttributeFilter;
     recomputeMetrics: () => void;
     readonly holders: HeapSnapshotHolderEntry[];
+    readonly rootVia: HeapSnapshotHolderEntry[];
 } & Partial<Record<SampledTreeDimension, ReturnType<typeof createSampleBreakdown>['dimensions'][number]>>;
 
 // A holder by its index (the holders of a snapshot), with the number of its objects of a self size and the sum

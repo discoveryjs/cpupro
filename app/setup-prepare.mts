@@ -199,6 +199,12 @@ export default (async function(input: unknown, { rejectData, markers, setWorkTit
             await runSessionTask('break down objects by holders', () => heapSnapshot.breakdown);
             await runSessionTask('aggregate dominators by classes', () => heapSnapshot.classTree);
 
+            // The objects the root holds alone are split by the holders they are kept via, on shortest paths: a view
+            // of a snapshot opened as the main data of its session, read on request beside profiles
+            if (sessionProfiles.length === 0) {
+                await runSessionTask('find holders via shortest paths', () => heapSnapshot.breakdown.rootVia);
+            }
+
             thread.heapSnapshots.push(heapSnapshot);
             session.heapSnapshots.push(heapSnapshot);
             heapSnapshots.push(heapSnapshot);

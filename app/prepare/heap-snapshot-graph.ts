@@ -339,38 +339,70 @@ function inheritGroup(dominators: Uint32Array, groups: Uint8Array, group: number
     }
 }
 
-// The number of strong edges on a shortest path from the root to every node, NO_NODE out of reach
-export function computeDistances(
+// Shortest paths of strong edges from the root, in one breadth-first pass: per node the number of edges on a shortest
+// path (NO_NODE out of reach), and the holder of the nearest node on that path held by a function, itself included:
+// a holder from `firstHeld` on, the root's holder when no node on the path has one. Nodes out of reach keep their
+// holders. PERF: A node's via holder and whether it's reached share a word, so an edge reads its target once
+const NOT_REACHED = 0x80000000;
+const UNHELD_NOT_REACHED = 0xFFFFFFFF;
+
+export function computeShortestPaths(
     firstEdges: Uint32Array,
     toNodes: Uint32Array,
     edgeTypes: Uint8Array,
-    weakType: number
+    weakType: number,
+    holders: Uint32Array,
+    firstHeld: number
 ) {
     const nodeCount = firstEdges.length - 1;
     const distances = new Uint32Array(nodeCount).fill(NO_NODE);
+    const viaHolders = new Uint32Array(nodeCount);
     const queue = new Uint32Array(nodeCount);
     let head = 0;
     let tail = 0;
 
-    distances[0] = 0;
-    queue[tail++] = 0;
+    for (let i = 0; i < nodeCount; i++) {
+        viaHolders[i] = holders[i] >= firstHeld
+            ? holders[i] + NOT_REACHED
+            : UNHELD_NOT_REACHED;
+    }
+
+    if (nodeCount > 0) {
+        distances[0] = 0;
+        viaHolders[0] = holders[0];
+        queue[tail++] = 0;
+    }
 
     while (head < tail) {
         const node = queue[head++];
         const distance = distances[node] + 1;
+        const nodeVia = viaHolders[node];
         const end = firstEdges[node + 1];
 
         for (let i = firstEdges[node]; i < end; i++) {
             const target = toNodes[i];
+            const value = viaHolders[target];
 
-            if (edgeTypes[i] !== weakType && distances[target] === NO_NODE) {
+            if (value >= NOT_REACHED && edgeTypes[i] !== weakType) {
+                viaHolders[target] = value === UNHELD_NOT_REACHED
+                    ? nodeVia
+                    : value - NOT_REACHED;
                 distances[target] = distance;
                 queue[tail++] = target;
             }
         }
     }
 
-    return distances;
+    for (let i = 0; i < nodeCount; i++) {
+        if (viaHolders[i] >= NOT_REACHED) {
+            viaHolders[i] = holders[i];
+        }
+    }
+
+    return {
+        distances,
+        viaHolders
+    };
 }
 
 type StrongEdges = {
