@@ -237,6 +237,45 @@ export type DictionaryMetric<T> = {
     totalValue: number;
 };
 
+// An entry's link to the metric arrays of its dictionary, which its fields read
+const entryValues = Symbol('values');
+
+type EntryWithValues<T> = DictionaryMetric<T> & {
+    [entryValues]: () => DictionaryMetricsMap<T>;
+};
+
+// PERF: The fields of entries are accessors shared by every dictionary, so all entries have one shape. Accessors
+// made per dictionary turn the entries of every dictionary but the first into dictionary mode objects, which take
+// ten times more memory and read several times slower
+const entryFields = {
+    samples: {
+        enumerable: true,
+        get(this: EntryWithValues<unknown>) {
+            return this[entryValues]().samplesCount[this.entryIndex];
+        }
+    },
+    selfValue: {
+        enumerable: true,
+        get(this: EntryWithValues<unknown>) {
+            return this[entryValues]().selfValues[this.entryIndex];
+        }
+    },
+    nestedValue: {
+        enumerable: true,
+        get(this: EntryWithValues<unknown>) {
+            const { selfValues, totalValues } = this[entryValues]();
+
+            return totalValues[this.entryIndex] - selfValues[this.entryIndex];
+        }
+    },
+    totalValue: {
+        enumerable: true,
+        get(this: EntryWithValues<unknown>) {
+            return this[entryValues]().totalValues[this.entryIndex];
+        }
+    }
+};
+
 export class DictionaryMetrics<T extends CpuProNode> extends Observer {
     dictionary: T[];
     #entries: DictionaryMetric<T>[] | null = null;
@@ -272,53 +311,29 @@ export class DictionaryMetrics<T extends CpuProNode> extends Observer {
     get entries() {
         if (this.#entries === null) {
             const { dictionary } = this;
-            const fields = this.#entryFields();
+            const values = this.#values;
             const entries: DictionaryMetric<T>[] = new Array(dictionary.length);
 
             for (let i = 0; i < dictionary.length; i++) {
-                entries[i] = Object.defineProperties({
+                const metric = {
                     entryIndex: i,
-                    entry: dictionary[i]
-                }, fields) as DictionaryMetric<T>;
+                    entry: dictionary[i],
+                    [entryValues]: values
+                };
+
+                // PERF: Fields defined one by one take about half the time of Object.defineProperties()
+                Object.defineProperty(metric, 'samples', entryFields.samples);
+                Object.defineProperty(metric, 'selfValue', entryFields.selfValue);
+                Object.defineProperty(metric, 'nestedValue', entryFields.nestedValue);
+                Object.defineProperty(metric, 'totalValue', entryFields.totalValue);
+
+                entries[i] = metric as EntryWithValues<T>;
             }
 
             this.#entries = entries;
         }
 
         return this.#entries;
-    }
-
-    #entryFields(): PropertyDescriptorMap {
-        const values = this.#values;
-
-        return {
-            samples: {
-                enumerable: true,
-                get(this: DictionaryMetric<T>) {
-                    return values().samplesCount[this.entryIndex];
-                }
-            },
-            selfValue: {
-                enumerable: true,
-                get(this: DictionaryMetric<T>) {
-                    return values().selfValues[this.entryIndex];
-                }
-            },
-            nestedValue: {
-                enumerable: true,
-                get(this: DictionaryMetric<T>) {
-                    const { selfValues, totalValues } = values();
-
-                    return totalValues[this.entryIndex] - selfValues[this.entryIndex];
-                }
-            },
-            totalValue: {
-                enumerable: true,
-                get(this: DictionaryMetric<T>) {
-                    return values().totalValues[this.entryIndex];
-                }
-            }
-        };
     }
 
     get entriesMap() {
