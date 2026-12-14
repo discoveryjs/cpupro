@@ -140,12 +140,12 @@ Discovery's browser assets are explicitly listed in its config, and npm's publis
 
 ### Built script model
 
-`npm run test:script` rebuilds the application and runs `scripts/model-script.test.mjs`
-with Node's native test runner, outside Vitest/Vite. It checks the generated ESM
-module, script-only console logging, text rendering and local profile loading.
-The Build CI workflow runs these tests after its full build and Vitest tests,
-without rebuilding. It also checks lint and production types.
-These integration checks need a build and are intentionally separate from `npm test`.
+`npm run test:script` rebuilds the WebAssembly modules and the application and runs
+`scripts/model-script.test.mjs` with Node's native test runner, outside Vitest/Vite.
+It checks the generated ESM module, script-only console logging, text rendering, local
+profile loading, and the model scripts of `scripts/model-scripts/` over a small trace
+built in the test. These integration checks need a build and are intentionally separate
+from `npm test`; no CI workflow runs them.
 
 ## Migration comparisons
 

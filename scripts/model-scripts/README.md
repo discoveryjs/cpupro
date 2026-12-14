@@ -2,7 +2,7 @@
 
 Scripts that analyze traces through the cpupro model. They are run by [`run-model.mjs`](../run-model.mjs), which loads every trace into its own model in an isolated worker, so a script only describes what to compute for one trace.
 
-Requires `npm run build-app` (the runner uses `build/cpupro-model-script.js`) and Node 22.3+ (or 20.16+).
+Requires `npm run build-wasm` and `npm run build-app` (the runner uses `build/cpupro-model-script.js`) and Node 22.3+ (or 20.16+).
 
 ## Quick start
 
@@ -13,6 +13,7 @@ Node.js 24 LTS is recommended. This is a source-checkout workflow, not a
 
 ```sh
 npm ci
+npm run build-wasm
 npm run build-app
 node scripts/run-model.mjs scripts/model-scripts/audit-scripts.mjs app/demo/chromium.jsonxl
 ```
@@ -180,10 +181,14 @@ retain input-file output ordering.
 npm run test:script
 ```
 
-This rebuilds the application and runs native Node tests against the generated ESM
-module. The checks cover import without browser globals, query-chain rendering,
-`consoleLog()`, and loading/querying a local demo profile. The Build CI workflow
-runs these tests after its full build and Vitest tests, without rebuilding.
+This rebuilds the WebAssembly modules and the application and runs native Node tests
+against the generated ESM module. The checks cover import without browser globals,
+query-chain rendering, `consoleLog()`, loading/querying a local demo profile, and
+every script of this directory over a small trace built in the test, which has the
+data the scripts read: a script with its source, a compilation event and allocations.
+A script reads the model by names of its fields, filters and attributes, so a renamed
+one breaks it silently; a new script gets a test there too. The check is not part of
+`npm test`, and no CI workflow runs it.
 To check an existing build without rebuilding:
 
 ```sh
@@ -243,6 +248,7 @@ running the example on an already loaded model without leaving its filters chang
 ## Scripts audit
 
 ```sh
+npm run build-wasm
 npm run build-app
 node --max-old-space-size=16384 scripts/run-model.mjs scripts/model-scripts/audit-scripts.mjs /path/to/trace.json.gz
 ```
