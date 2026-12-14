@@ -76,5 +76,10 @@ model.action.define('setSessionSetting', (name, value) => {
 });
 
 model.action.call('setStructViewAnnotations', [
-    '#.key in ["selfValue", "nestedValue", "totalValue"] and $ and { text: duration() }'
+    // An annotation context holds the render context as `context`, the methods take its scope line
+    `#.key in ["selfValue", "nestedValue", "totalValue"] and $ and (
+        $line: #.context.scope.line;
+        $value: valueAndUnit($line);
+        { text: $value.value + $value.unit + " / " + totalMetricPercent(2, $line) }
+    )`
 ]);

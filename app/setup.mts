@@ -18,7 +18,7 @@ export default (function({ defineObjectMarker, addQueryMethods, addQueryAssertio
     addQueryAssertions(assertions);
 
     // FIXME: annotations for struct view
-    // addValueAnnotation('#.key in ["selfValue", "nestedValue", "totalValue"] and $ and { text: duration() }');
+    // addValueAnnotation('#.key in ["selfValue", "nestedValue", "totalValue"] and $ and ($line: #.context.scope.line; $value: valueAndUnit($line); { text: $value.value + $value.unit + " / " + totalMetricPercent(2, $line) })');
 
     setPrepare(prepare);
 } satisfies ModelOptions['setup']);

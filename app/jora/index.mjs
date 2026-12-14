@@ -129,17 +129,6 @@ export const methods = {
     percent(value, prec = 2) {
         return (100 * value).toFixed(prec) + '%';
     },
-    totalPercent(value, prec = 2) {
-        const totalTime = (this.context.context || this.context)?.data?.totalTime; // the method can be invoked in struct annotation context
-        const percent = 100 * value / totalTime;
-        const min = 1 / Math.pow(10, prec || 1);
-        return percent >= min ? percent.toFixed(prec || 1) + '%' : percent !== 0 ? '<' + min + '%' : '0%';
-    },
-    duration(value) {
-        const totalTime = (this.context.context || this.context)?.data?.totalTime; // the method can be invoked in struct annotation context
-        const percent = 100 * value / totalTime;
-        return (value / 1000).toFixed(1) + 'ms' + (percent >= 0.01 ? ' / ' + percent.toFixed(2) + '%' : '');
-    },
     ms(value) {
         return (value / 1000).toFixed(1) + 'ms';
     },
