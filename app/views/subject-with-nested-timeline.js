@@ -9,6 +9,8 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
         $subject;
         $tree;
         $subtree: $tree.subtreeSamples($subject);
+        $selector: $subtree.sampleSelector;
+        $metricsSource: $scopeLine.primaryBreakdown().categories.all.nodes;
         $getCategory: $subject.marker('category') ? =>$ : =>category;
 
         {
@@ -18,9 +20,17 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
             $subject,
             $tree,
             $subtree,
+            // Samples of the subject and of its nested categories don't depend on the window, its bins do
+            mask: $tree.samplesMask($subject),
             totalValue: $scopeLine.axisTotal,
             color: $subject.$getCategory().name.color(),
-            nested: $subtree.entries.($getCategory()).sort(id asc).({ category: $, color: name.color() })
+            nested: $subtree.entries.($getCategory()).sort(id asc).({
+                $category: $;
+
+                $category,
+                color: name.color(),
+                mask: $metricsSource.samplesMask(=>$=$category and $selector($$))
+            })
         }
     `,
     content: withLineWindowValue('subjectBins', `
@@ -28,20 +38,16 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
         $binCount: #.binCount;
         $binSize: ($viewport.end - $viewport.start) / $binCount;
         $totalValueBins: subtree.mask.binCallsFromMask($binCount, scopeBreakdown);
-        $metricsSource: scopeLine.primaryBreakdown().categories.all.nodes;
-        $selector: subtree.sampleSelector;
 
         {
             $binSize,
             binSamples: $binCount.countSamples(),
             $totalValueBins,
-            bins: tree.samplesMask(subject).binCallsFromMask($binCount),
+            bins: mask.binCallsFromMask($binCount),
             nested: nested.({
-                $category: category;
-
                 ...,
                 $binSize,
-                bins: $metricsSource.samplesMask(=>$=$category and $selector($$)).binCallsFromMask($binCount),
+                bins: mask.binCallsFromMask($binCount),
                 $totalValueBins
             })
         }
