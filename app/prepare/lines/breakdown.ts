@@ -4,7 +4,8 @@ import type { WorkHandler } from '../misc/work.js';
 import type { CpuProCallFrame, CpuProCategory, CpuProLocation, CpuProModule, CpuProNode, CpuProOwner, CpuProPackage } from '../types.js';
 import type { LineTreeDimension, ProfileLine, ProfileLineBreakdown } from './types.js';
 import type { SampledTreeDimension, SampledTreeSet } from '../computations/sampled-tree-set.js';
-import type { Population, PopulationFiltered } from '../computations/population.js';
+import { PopulationFiltered, type Population } from '../computations/population.js';
+import type { PreparedAttributeFilter } from '../computations/attribute-filter.js';
 import { TreeValueBounds } from '../computations/tree-node-bounds.js';
 
 export async function createLineBreakdown(
@@ -74,4 +75,58 @@ function createBreakdownDimension<T extends CpuProNode>(
             population.samples
         )
     };
+}
+
+const breakdownDimensions: SampledTreeDimension[] = [
+    'locations',
+    'callFrames',
+    'modules',
+    'packages',
+    'categories',
+    'owners'
+];
+
+// The events of a breakdown that filters accept over the whole line: a population of the Base with the filters set,
+// and the filtered metrics of the dimensions over it. Whole-line metrics and bounds of the dimensions are the
+// breakdown's; with no range on the population its viewport, window and selection are one population
+export function restrictBreakdown(
+    breakdown: ProfileLineBreakdown,
+    filters: PreparedAttributeFilter[]
+): ProfileLineBreakdown {
+    const populationFiltered = new PopulationFiltered(breakdown.population);
+    const names = breakdownDimensions.filter(name => breakdown[name] !== null);
+    const trees = names.map(name => breakdown[name]!);
+
+    const { recomputeMetrics, dimensions } = createSampleBreakdown(populationFiltered, trees);
+
+    // Set after the metrics subscribe, which take the population for the Base until it changes
+    populationFiltered.filter.batch(() => {
+        for (let i = 0; i < filters.length; i++) {
+            populationFiltered.filter.set(filters[i]);
+        }
+    });
+    const restrictedDimensions: Partial<Record<SampledTreeDimension, LineTreeDimension<CpuProNode>>> = {};
+
+    for (let i = 0; i < names.length; i++) {
+        const { tree, dict } = dimensions[i];
+
+        restrictedDimensions[names[i]] = {
+            ...breakdown[names[i]]!,
+            filtered: {
+                nodes: tree.filtered,
+                dict: dict.filtered
+            }
+        };
+    }
+
+    return Object.assign(
+        {
+            ...breakdown,
+            populationViewport: populationFiltered,
+            populationWindow: populationFiltered,
+            populationFiltered,
+            recomputeMetrics
+        },
+        restrictedDimensions
+    );
 }

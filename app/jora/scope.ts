@@ -3,6 +3,8 @@ import type { ProfileLine, ProfileLineBreakdown } from '../prepare/lines/types.j
 import type { CpuProProcess, CpuProSession, CpuProThread } from '../prepare/types.js';
 import { isRange, type Range } from '../prepare/computations/coordinates.js';
 import { lineViewport } from './viewport.js';
+import { selectionFilters } from '../prepare/lines/filters.js';
+import { restrictBreakdown } from '../prepare/lines/breakdown.js';
 
 // What a view shows, as independent elements: owners of the data from a session to a profile, a line (a population
 // on its own scale, until populations are addressable apart from lines), a breakdown of the line, a scale the view
@@ -32,13 +34,17 @@ export type Scope = ScopeElements & {
 
 // Requests carried to the anchors of other values: a line type, a breakdown kind and a scale kind select the element
 // of the type or kind, the element is unselected where there is none. A range is kept for scales sharing
-// its coordinates
+// its coordinates. Filters, options of filters of the line by their keys, are kept for the line: the breakdown of
+// the scope is then of the events of the whole line they accept, apart from the filters the line shares with views
 export type ScopeRequests = {
     line: string | null;
     breakdown: string | null;
     scale: string | null;
     viewport: Range | null;
+    filters: ScopeFilters | null;
 };
+
+export type ScopeFilters = Record<string, string[]>;
 
 // A value selects the element and the anchors it implies, a string requests a line type, a breakdown kind
 // or a scale kind, null unselects the element. A viewport of null requests the viewport of the scale
@@ -46,6 +52,8 @@ export type ScopePatch = {
     [Name in ScopeElementName]?: ScopeElements[Name] | string;
 } & {
     viewport?: Range | null;
+    // Options of filters by their keys; null drops the filter, or all filters for the whole value
+    filters?: Record<string, string[] | null> | null;
 };
 
 // The first unselected element of the elements a view requires, with the choices for it; no choices is no data
@@ -55,7 +63,7 @@ export type MissingScopeElement = {
     choices: readonly unknown[];
 };
 
-type ScopeRequestName = keyof Omit<ScopeRequests, 'viewport'>;
+type ScopeRequestName = keyof Omit<ScopeRequests, 'viewport' | 'filters'>;
 
 // Members are methods, so an entry takes the type of its own values
 type ScopeElement = {
@@ -192,11 +200,24 @@ function shareCoordinates(scale: ProfileLine | null, otherScale: ProfileLine | n
 }
 
 function createScope(sessions: readonly CpuProSession[], elements: ScopeElements, requests: ScopeRequests): Scope {
+    const { line, breakdown, scale } = elements;
+    let restricted: ProfileLineBreakdown | null = null;
+
     return {
         ...elements,
+        // Made on the first read, a population of the line's events with its metrics
+        get breakdown() {
+            if (requests.filters === null || line === null || breakdown === null) {
+                return breakdown;
+            }
+
+            restricted ??= restrictBreakdown(breakdown, selectionFilters(line, breakdown, requests.filters));
+
+            return restricted;
+        },
         get viewport() {
-            if (requests.viewport === null && elements.scale !== null) {
-                return lineViewport(elements.scale);
+            if (requests.viewport === null && scale !== null) {
+                return lineViewport(scale);
             }
 
             return requests.viewport;
@@ -227,7 +248,8 @@ export function createRootScope(
             line: lineType,
             breakdown: breakdownKind,
             scale: null,
-            viewport: null
+            viewport: null,
+            filters: null
         }
     );
 
@@ -279,7 +301,6 @@ export function deriveScope(scope: Scope, patch: ScopePatch): Scope {
     for (let i = 0; i < scopeElementNames.length; i++) {
         const name = scopeElementNames[i];
         const element = scopeElements[name];
-        const current = scope[name];
         let value: unknown = null;
 
         if (selected.has(name)) {
@@ -293,10 +314,13 @@ export function deriveScope(scope: Scope, patch: ScopePatch): Scope {
                 scope.sessions,
                 requests[name as ScopeRequestName]
             );
-        } else if (current !== null && element.fits(current, elements)) {
-            value = current;
         } else {
-            value = element.preset?.(elements) ?? null;
+            // Only an element without a kind reads its value: the breakdown of a scope with filters is made when read
+            const current = scope[name];
+
+            value = current !== null && element.fits(current, elements)
+                ? current
+                : element.preset?.(elements) ?? null;
         }
 
         elements[name] = value as never;
@@ -311,6 +335,32 @@ export function deriveScope(scope: Scope, patch: ScopePatch): Scope {
         requests.viewport = patch.viewport;
     } else if ('viewport' in patch || !shareCoordinates(scope.scale, elements.scale)) {
         requests.viewport = null;
+    }
+
+    // Filters are options of filters of the line, kept while the line is
+    requests.filters = elements.line === scope.line
+        ? scope.requests.filters
+        : null;
+
+    if (patch.filters === null) {
+        requests.filters = null;
+    } else if (patch.filters !== undefined) {
+        const filters: ScopeFilters = { ...requests.filters };
+        const keys = Object.keys(patch.filters);
+
+        for (let i = 0; i < keys.length; i++) {
+            const options = patch.filters[keys[i]];
+
+            if (options === null) {
+                delete filters[keys[i]];
+            } else {
+                filters[keys[i]] = options;
+            }
+        }
+
+        requests.filters = Object.keys(filters).length > 0
+            ? filters
+            : null;
     }
 
     return createScope(scope.sessions, elements, requests);

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import jora from 'jora';
-import { createSessionFixture } from '../../test/fixtures/profile.js';
+import { createProfileFixture, createSessionFixture } from '../../test/fixtures/profile.js';
+import { allocationAttributes } from '../../test/fixtures/lines.js';
+import type { SetAttributeFilter } from '../prepare/computations/attribute-filter.js';
 import { createRootScope, deriveScope, missingScopeElement, methods, type Scope } from './scope.js';
 import { lineViewport, methods as viewportMethods } from './viewport.js';
 
@@ -70,7 +72,8 @@ test('a later element of the table decides the anchors, a given value outside th
         line: 'timeline',
         breakdown: breakdown.kind,
         scale: null,
-        viewport: null
+        viewport: null,
+        filters: null
     });
 
     // The scale selects the profile, the line of another profile is taken as a request of its type
@@ -204,4 +207,57 @@ test('a view derives the scope of its content in a context query, the key takes 
     assert.equal(query('#.scope.thread')(null, lineContext), main);
     assert.equal(missingScopeElement(lineContext.scope, 'line')!.element, 'line');
     assert.equal(context.scope.line, first.timeline);
+});
+
+// Sum of the values of the events a population accepts
+function acceptedTotal(population: { samplesTotal: Float64Array }) {
+    return population.samplesTotal.reduce((sum, value) => sum + value, 0);
+}
+
+// Allocations of 16, 32, 48 and 64 bytes, events 0 and 2 are alive
+test('filters make the breakdown of a scope of the events they accept, apart from the shared filters', async () => {
+    const { profile } = await createProfileFixture(allocationAttributes);
+    const query = jora.setup({ methods });
+    const root = createRootScope([], profile, 'memline', 'location');
+    const shared = root.breakdown!;
+    let sharedChanges = 0;
+
+    shared.populationFiltered.subscribe(() => sharedChanges++);
+
+    const alive: Scope = query('scope({ filters: { allocationLifespan: ["alive"] } })')(null, { scope: root });
+    const restricted = alive.breakdown!;
+
+    assert.deepEqual(alive.requests.filters, { allocationLifespan: ['alive'] });
+    assert.equal(alive.breakdown, restricted);
+    assert.ok(restricted !== shared && restricted.kind === shared.kind && restricted.line === shared.line);
+    assert.equal(acceptedTotal(restricted.populationFiltered), 64);
+    assert.equal(restricted.callFrames!.all, shared.callFrames!.all);
+
+    const selfValues = Array.from(restricted.callFrames!.filtered.dict.selfValues);
+
+    assert.equal(sharedChanges, 0);
+    assert.equal(acceptedTotal(shared.populationFiltered), 160);
+
+    // The same filter shared with views gives the same metrics
+    (profile.memline!.filters.get('allocationLifespan') as SetAttributeFilter).setSelection('include', ['alive']);
+    assert.deepEqual(Array.from(shared.callFrames!.filtered.dict.selfValues), selfValues);
+});
+
+test('filters are kept for the line, merged by key, dropped by null, and name filters of the line', async () => {
+    const { profile } = await createProfileFixture(allocationAttributes);
+    const root = createRootScope([], profile, 'memline', 'location');
+    const alive = deriveScope(root, { filters: { allocationLifespan: ['alive'] } });
+    const both = deriveScope(alive, { filters: { category: ['script'] } });
+    const callStacks = deriveScope(alive, { breakdown: 'call-stack' });
+
+    assert.deepEqual(both.requests.filters, { allocationLifespan: ['alive'], category: ['script'] });
+    const withoutCategory = deriveScope(both, { filters: { category: null } });
+
+    assert.deepEqual(withoutCategory.requests.filters, { allocationLifespan: ['alive'] });
+    assert.equal(deriveScope(both, { filters: null }).breakdown, root.breakdown);
+    // Another breakdown of the line is filtered alike, another line has filters of its own
+    assert.equal(callStacks.breakdown!.kind, 'call-stack');
+    assert.equal(acceptedTotal(callStacks.breakdown!.populationFiltered), 64);
+    assert.equal(deriveScope(alive, { line: 'timeline' }).requests.filters, null);
+    assert.throws(() => deriveScope(root, { filters: { unknown: ['x'] } }).breakdown, /No filter unknown/);
 });

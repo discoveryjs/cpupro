@@ -97,6 +97,7 @@ export async function createTimeline(
         attributes: [],
         eventClasses: population.records.classes,
         filters: new FilterSet(),
+        filterComputations: [],
         viewport: new RangeView(new RangeSelection(range.selection.space), range.frame, range.extent),
         zoom: new RangeView(new RangeSelection(range.selection.space), range.frame, range.extent),
         window: new RangeView(new RangeSelection(range.selection.space), range.frame, range.extent),

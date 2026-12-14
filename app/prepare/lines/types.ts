@@ -1,5 +1,6 @@
 import { CallTree } from '../computations/call-tree';
 import type { FilterSet } from '../computations/filter-set.js';
+import type { LineFilterComputation } from './filters/types.js';
 import type { RangeView } from '../computations/range.js';
 import type { EventSignatures } from './event-signatures.js';
 import type { EventClasses } from '../computations/population-filter.js';
@@ -176,6 +177,8 @@ export type ProfileLine = {
     // events by them, and signatures combine them with other columns
     eventClasses: EventClasses;
     filters: FilterSet;
+    // Computations of the filters, which prepare the acceptance of the shared settings and of selections of scopes
+    filterComputations: LineFilterComputation[];
     // The scope of populations: tables, totals, indicators and filters follow it
     viewport: RangeView;
     // A range displayed within the viewport: zooming changes what timelines show, not populations

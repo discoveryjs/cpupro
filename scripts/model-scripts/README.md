@@ -241,9 +241,18 @@ Jora method or independent aggregation pipeline is needed.
 
 All alive allocations contribute to the metrics and summary totals. `limit` only
 limits displayed function rows, sorted by self bytes; type and space tables are
-complete. The script temporarily clears line filters, range and viewport, then
-restores them in `finally`, including when rendering fails. This also permits
-running the example on an already loaded model without leaving its filters changed.
+complete. The script takes scopes with filters rather than changing the line's:
+
+```js
+model.query(`{
+    alive: scope($),
+    outside: scope({ ...$, filters: { ...filters, allocationCompilationStage: ["none"] } })
+}`, { line, breakdown: 'location', filters: { allocationLifespan: ['alive'] } }, model.getContext());
+```
+
+The breakdown of a scope with filters is of the events of the whole line the
+filters accept, by the options they name, apart from the filters, range and
+viewport the line shares with views, which stay as they are.
 
 ## Scripts audit
 

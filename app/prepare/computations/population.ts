@@ -136,6 +136,10 @@ type RecordsAcceptance = {
     accepts: (index: number) => boolean;
 };
 
+// Sources hold the populations filtered from them weakly: a population derived for a scope of a query is released
+// with the scope, and its subscription to the source with it
+const sourceSubscriptions = new FinalizationRegistry<() => void>(unsubscribe => unsubscribe());
+
 export class PopulationFiltered extends Observer {
     population: Population;
     readonly source: Population | PopulationFiltered;
@@ -165,6 +169,7 @@ export class PopulationFiltered extends Observer {
     #valuesStale = true;
     #acceptanceStale = true;
     #metricsStale = true;
+    #sourceSamplesRevision: number;
     #unsubscribe: () => void;
 
     constructor(source: Population | PopulationFiltered) {
@@ -194,16 +199,17 @@ export class PopulationFiltered extends Observer {
         this.#records = population.records;
         this.#setEffectiveRanges(source.ranges);
 
-        let samplesRevision = source.samplesRevision;
-        this.#unsubscribe = source.subscribe(() => {
-            if (samplesRevision !== source.samplesRevision) {
-                samplesRevision = source.samplesRevision;
-                this.#samplesChanged();
-            }
+        const filtered = new WeakRef(this);
 
-            this.#setEffectiveRanges(intersectRangeSets(source.ranges, this.#ranges));
-            this.notify();
+        this.#sourceSamplesRevision = source.samplesRevision;
+        this.#unsubscribe = source.subscribe(() => {
+            const population = filtered.deref();
+
+            if (population !== undefined) {
+                population.#sourceChanged();
+            }
         });
+        sourceSubscriptions.register(this, this.#unsubscribe, this);
 
         exposeGetters(this, PopulationFiltered.prototype, [
             'samplesCount',
@@ -214,7 +220,20 @@ export class PopulationFiltered extends Observer {
     }
 
     destroy() {
+        sourceSubscriptions.unregister(this);
         this.#unsubscribe();
+    }
+
+    #sourceChanged() {
+        const { source } = this;
+
+        if (this.#sourceSamplesRevision !== source.samplesRevision) {
+            this.#sourceSamplesRevision = source.samplesRevision;
+            this.#samplesChanged();
+        }
+
+        this.#setEffectiveRanges(intersectRangeSets(source.ranges, this.#ranges));
+        this.notify();
     }
 
     // Per-sample count and total of accepted events, and the count and total of rejected ones
