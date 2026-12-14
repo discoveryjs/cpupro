@@ -229,11 +229,11 @@ const pageContent = [
         view: 'expand',
         when: '#.scope.line | lineAttribute("allocationType") and lineAttribute("allocationLifespan")',
         className: 'trigger-outside',
-        data: '{ callFrame: @, matrix: #.scope.breakdown | callFrames.all.nodes.allocationsMatrix(population, @) }',
-        ...sessionExpandState('callframe-allocations-matrix', false, '$'),
+        ...sessionExpandState('callframe-allocations-matrix', false),
         header: 'text:"Allocation types"',
         content: {
             view: 'update-on-line-metrics-changes',
+            data: '{ callFrame: @, matrix: #.scope.breakdown | callFrames.all.nodes.allocationsMatrix(population, @) }',
             metrics: '=#.scope.breakdown.callFrames.filtered.dict',
             content: {
                 view: 'allocation-samples-matrix',
