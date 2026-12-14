@@ -171,7 +171,7 @@ function makeViewportBins(n: number, mask: Uint8Array, viewport: Population | Po
 }
 
 type BinTrack = {
-    bins: Uint32Array | Float64Array;
+    bins: Float64Array;
     value: number;
 };
 
@@ -295,7 +295,7 @@ function finishRecords(grouping: SignatureGrouping | null) {
 }
 
 // PERF: Keeping this loop out of the coordinator removes its repeated OSR exits in Node 26 (V8 14.6).
-function addBins(target: Uint32Array, source: Uint32Array | Float64Array) {
+function addBins(target: Float64Array, source: Float64Array) {
     for (let index = 0; index < target.length; index++) {
         target[index] += source[index];
     }
@@ -1258,10 +1258,11 @@ export const methods = {
         const mappingToLine = lineMapping?._mapping ?? null;
         const grid = binningRange(axisLine, resolveScopeViewport(null, this.context), n);
         const { total, step, skip } = grid;
-        const binSumVector = new Uint32Array(n);
+        // Sums of event values go beyond 2^32
+        const binSumVector = new Float64Array(n);
         const attributeValues = attribute?.keys || null;
         const tracks = attribute
-            ? attribute.dict.map(() => ({ bins: new Uint32Array(n), value: 0 }))
+            ? attribute.dict.map(() => ({ bins: new Float64Array(n), value: 0 }))
             : [{ bins: binSumVector, value: 0 }];
         // Values of events are codes, which take the tracks of their entries, as do signatures
         const entries = attribute?.entries ?? SINGLE_TRACK;

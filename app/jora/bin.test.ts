@@ -853,6 +853,27 @@ test.each([
     }
 });
 
+// Two allocations of one type sum beyond 2^32 bytes, the line is binned whole
+test.each([1, 2])('%i allocation bins of a line hold sums beyond 2^32 in tracks and their total', async count => {
+    const size = 0xffffffff;
+    const { line, breakdown } = await createLineFixture({
+        type: 'memline',
+        values: new Uint32Array([size, size, 2]),
+        samples: new Uint32Array([0, 1, 2])
+    });
+    const attribute = {
+        name: 'allocationType' as const,
+        keys: new Uint32Array([0, 0, 1]),
+        entries: dictEntries(['large', 'small']),
+        dict: ['large', 'small']
+    };
+    const rows = methods.binLineToAxisLine.call({ context: scopeContext(breakdown, null) }, line, attribute, line, count);
+    const sum = (bins: ArrayLike<number>) => Array.from(bins).reduce((total, value) => total + value, 0);
+
+    assert.deepEqual(rows.map(row => sum(row.bins)), [2 * size, 2]);
+    assert.equal(sum(rows[0].totalBins), 2 * size + 2);
+});
+
 // Allocations at 0–3, 3, 3–7, 7–9, 9–21, 21–22, 22–23, 23–29, 29–32 and 32–40
 // of types a, b, c, a, b, c, …
 async function createAllocationContext(viewport: Range) {
@@ -867,7 +888,7 @@ async function createAllocationContext(viewport: Range) {
 
 const fractionalRanges = [{ start: 1.5, end: 12.25 }, { start: 20.5, end: 35.75 }];
 
-// Bins are integer, so each fractional part is truncated when it's added; values sum the exact parts
+// Bins and values sum the exact parts of events
 test.each([
     {
         name: 'whole, crossing and zero-weight events',
@@ -902,7 +923,7 @@ test.each([
         count: 4,
         ranges: fractionalRanges,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-        bins: [8, 2, 9, 5],
+        bins: [8.5, 2.25, 9.5, 5.75],
         value: 26
     },
     {
@@ -911,7 +932,7 @@ test.each([
         count: 4,
         ranges: fractionalRanges,
         accepts: [0, 1, 1, 1, 0, 1, 0, 1, 1, 1],
-        bins: [6, 0, 8, 5],
+        bins: [6, 0, 8, 5.75],
         value: 19.75
     },
     {
@@ -920,7 +941,7 @@ test.each([
         count: 4,
         ranges: null,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-        bins: [7, 9, 9, 9],
+        bins: [7.5, 10, 10, 10],
         value: 37.5
     },
     {
@@ -929,7 +950,7 @@ test.each([
         count: 4,
         ranges: fractionalRanges,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-        bins: [5, 4, 6, 7],
+        bins: [6, 4.75, 7, 8.25],
         value: 26
     },
     {
@@ -938,7 +959,7 @@ test.each([
         count: 2,
         ranges: null,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-        bins: [10, 9],
+        bins: [10.25, 10.25],
         value: 20.5
     },
     {
@@ -974,7 +995,7 @@ test.each([
         count: 4,
         ranges: fractionalRanges,
         accepts: [0, 1, 1, 1, 0, 1, 0, 1, 1, 1],
-        tracks: [[2, 0, 0, 3], [0, 0, 6, 0], [4, 0, 2, 2]],
+        tracks: [[2, 0, 0, 3.75], [0, 0, 6, 0], [4, 0, 2, 2]],
         values: [5.75, 6, 8]
     },
     {
@@ -990,7 +1011,7 @@ test.each([
         count: 1,
         ranges: fractionalRanges,
         accepts: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-        tracks: [[7], [9], [8]],
+        tracks: [[8.25], [9.75], [8]],
         values: [8.25, 9.75, 8]
     }
 ])('attribute tracks split allocation bins of $name by the values of either vector type', async row => {
@@ -1045,7 +1066,7 @@ test('mapped single-bin totals preserve wide sums with and without groups', asyn
         const [row] = methods.binLineToAxisLine.call({ context }, source, grouping, context.scope.line, 1);
 
         assert.equal(row.value, 2 ** 32 + 4);
-        assert.deepEqual(row.bins, new Uint32Array([4]));
+        assert.deepEqual(row.bins, new Float64Array([2 ** 32 + 4]));
     }
 
     context.scope.breakdown.populationWindow.filter.set(axisFilter);
@@ -1053,7 +1074,7 @@ test('mapped single-bin totals preserve wide sums with and without groups', asyn
         const [row] = methods.binLineToAxisLine.call({ context }, source, grouping, context.scope.line, 1);
 
         assert.equal(row.value, 5);
-        assert.deepEqual(row.bins, new Uint32Array([5]));
+        assert.deepEqual(row.bins, new Float64Array([5]));
     }
 });
 
@@ -1249,7 +1270,7 @@ test('mapped bins take the exact covered parts of allocations cut by fractional 
 
     const [row] = methods.binLineToAxisLine.call({ context }, source, null, context.scope.line, 10);
 
-    assert.deepEqual([...row.bins], [0, 0, 2, 4, 1, 0, 0, 0, 0, 0]);
+    assert.deepEqual([...row.bins], [0, 0, 2, 4, 1.5, 0, 0, 0, 0, 0]);
     assert.equal(row.value, 7.5);
 });
 
