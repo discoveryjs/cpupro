@@ -213,6 +213,38 @@ test('resolves positions of mappings indexed in several chunks as source-map-js 
     assertConsumerPositions(sourceMap, 4, 6010);
 });
 
+test('resolves positions looked up in any order as source-map-js does', () => {
+    const random = sequence(2);
+    const generator = new SourceMapGenerator({ file: 'bundle.js' });
+
+    // Lines of hundreds of checkpoints, looked up forward, backward and across lines in turn
+    for (let i = 1; i <= 2; i++) {
+        for (let j = 0; j < 8000; j += 1 + random(3)) {
+            generator.addMapping({
+                generated: { line: i, column: j },
+                original: { line: 1 + random(2000), column: random(200) },
+                source: `file-${random(30)}.js`
+            } as Parameters<typeof generator.addMapping>[0]);
+        }
+    }
+
+    const sourceMap = JSON.parse(generator.toString());
+    const index = new SourceMapIndex(sourceMap);
+    const consumer = new SourceMapConsumer(sourceMap);
+
+    for (let i = 0; i < 3000; i++) {
+        const line = random(3);
+        const column = random(8010);
+        const expected = consumer.originalPositionFor({ line: line + 1, column });
+
+        assert.deepEqual(originalPositionFor(index, line, column), {
+            source: expected.source,
+            line: expected.line,
+            column: expected.column
+        }, `${line}:${column}`);
+    }
+});
+
 const noPosition = { source: null, line: null, column: null };
 const positionInA = (column: number) => ({ source: 'a.js', line: 1, column });
 
