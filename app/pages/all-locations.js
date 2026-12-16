@@ -21,14 +21,18 @@ discovery.page.define('locations', [
                         limit: 50,
                         cols: [
                             ...valueCols,
+                            // Columns of objects have no order of their own: without a sorting of their own, a table
+                            // compares all their rows on each render to find one
                             {
                                 header: 'Call frame',
+                                sorting: 'entry.callFrame.name ascN',
                                 content: 'call-frame-badge:entry.callFrame'
                             },
                             {
                                 header: '',
                                 context: '{ ...#, locationLine: entry.callFrame.script.source[entry.callFrame.start:entry.scriptOffset].split(/\\r\\n?|\\n/).size() }',
                                 data: 'entry.callFrame',
+                                sorting: false,
                                 contentWhen: 'hasSource()',
                                 details: {
                                     view: 'call-frame-source',
@@ -43,6 +47,7 @@ discovery.page.define('locations', [
                             },
                             {
                                 header: 'Location in source',
+                                sorting: false,
                                 content: 'location-source:entry'
                             }
                         ]
