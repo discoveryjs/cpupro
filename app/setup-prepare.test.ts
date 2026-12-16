@@ -498,3 +498,47 @@ test('a heap snapshot beside a trace takes the thread and the scripts of its pro
     assert.deepEqual(holderNames(subjectHolderEntries(located, { kind: 'callFrame', entry: work })), [['Foo', 2, 56]]);
     assert.deepEqual(holderNames(subjectHolderEntries(located, { kind: 'module', entry: work.module })), [['Foo', 2, 56]]);
 });
+
+// An inline script starts at line 3, column 4 of its document: the profile and the snapshot give Foo's position
+// in the document, 3:6, while the call frame and the holder take it in the script, 0:2, so the call frame holds Foo
+test('a heap snapshot beside a trace takes the positions of holders in the scripts of the profile', async () => {
+    const snapshot = JSON.parse(locatedHeapSnapshotText);
+
+    snapshot.snapshot.meta.location_fields = ['object_index', 'script_id', 'line', 'column'];
+    snapshot.locations = [6, 1, 3, 6];
+
+    const base = { pid: 1, tid: 2, ts: 100, ph: 'P', cat: 'profile', id: 'first' };
+    const nodes = cpuNodes.map(node => node.id === 2
+        ? { ...node, callFrame: { ...node.callFrame, lineNumber: 3, columnNumber: 6 } }
+        : node
+    );
+    const heapSnapshot = await decodeHeapSnapshot(bytesOf(JSON.stringify(snapshot)));
+    const data = await prepareData({
+        traceEvents: [
+            {
+                ph: 'X',
+                cat: 'disabled-by-default-v8.source',
+                name: 'ScriptCatchup',
+                pid: 1,
+                tid: 2,
+                ts: 50,
+                args: { data: { scriptId: 1, url: '/script.js', lineOffset: 3, columnOffset: 4 } }
+            },
+            { ...base, name: 'Profile', args: { data: { startTime: 100 } } },
+            {
+                ...base,
+                name: 'ProfileChunk',
+                args: { data: { endTime: 140, cpuProfile: { nodes, samples: [2, 2, 2] }, timeDeltas: [10, 10, 10] } }
+            }
+        ],
+        heapSnapshots: [{ ...heapSnapshot, _pid: 1, _tid: 2 }]
+    });
+    const [profile] = data.profiles;
+    const work = profile.callFrames.find(callFrame => callFrame.name === 'work')!;
+    const located = data.heapSnapshots[0];
+    const foo = located.objects[1].location!;
+
+    assert.deepEqual([work.line, work.column], [0, 2]);
+    assert.deepEqual([foo.name, foo.line, foo.column], ['Foo', 0, 2]);
+    assert.deepEqual(subjectHolderEntries(located, { kind: 'callFrame', entry: work }).map(entry => entry.index), [foo.index]);
+});

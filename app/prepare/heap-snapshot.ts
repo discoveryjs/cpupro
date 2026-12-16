@@ -1,6 +1,6 @@
 import type { HeapSnapshotStringTable } from './formats/heap-snapshot-strings.js';
 import type { HeapSnapshotTable, UniformHeapSnapshot, V8HeapSnapshot } from './formats/heap-snapshot.js';
-import type { CpuProThread } from './types.js';
+import type { CpuProScript, CpuProThread } from './types.js';
 import type { Dictionary } from './dictionary.js';
 import type { WorkHandler } from './misc/work.js';
 import type { ProfileScriptsMap } from './preprocessing/scripts.js';
@@ -92,6 +92,7 @@ export class HeapSnapshot {
     selfSize: number;
     locationHolders: Uint32Array; // per location of the snapshot: the holder of its object
     holderLocations: Uint32Array; // per function holder: its first location
+    holderScripts: (CpuProScript | null)[]; // per function holder: its script
     holders: readonly HeapSnapshotHolder[]; // by their indices, made when read
     holderTree: HeapSnapshotHolderTree;
     holderTrees: SampledTreeSet | null = null;
@@ -143,10 +144,15 @@ export class HeapSnapshot {
         this.selfSize = selfSize;
         this.objects = createObjectList(this);
 
-        const { locationHolders, holderLocations, tree } = resolveHolderLocations(this, dictionary, threadScripts);
+        const { locationHolders, holderLocations, holderScripts, tree } = resolveHolderLocations(
+            this,
+            dictionary,
+            threadScripts
+        );
 
         this.locationHolders = locationHolders;
         this.holderLocations = holderLocations;
+        this.holderScripts = holderScripts;
         this.holderTree = tree;
         this.holders = createLazyList(tree.sourceIdToNode.length, index => createHolder(this, index));
 

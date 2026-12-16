@@ -2,7 +2,7 @@ import type { Dictionary } from './dictionary.js';
 import type { HeapSnapshotTable } from './formats/heap-snapshot.js';
 import type { HeapSnapshot } from './heap-snapshot.js';
 import type { SampledTreeDimension, SampledTreeSet } from './computations/sampled-tree-set.js';
-import type { CpuProCallFrame, CpuProCategory, CpuProModule, CpuProPackage } from './types.js';
+import type { CpuProCallFrame, CpuProCategory, CpuProModule, CpuProPackage, CpuProScript } from './types.js';
 import { ProfileScriptsMap } from './preprocessing/scripts.js';
 import { SetAttributeFilter, type FilterOption } from './computations/attribute-filter.js';
 import { Population, PopulationFiltered } from './computations/population.js';
@@ -33,7 +33,7 @@ export type HeapSnapshotHolderTree = SampledTreeSet['source'];
 // The functions of the locations of a snapshot (V8 gives a location to closures and objects of script constructors):
 // per location the holder of its object, per holder its first location, and the holder tree, a flat tree of the call
 // frames of the scripts of holders in the session's dictionary, by which holders are broken down by modules
-// and packages. PERF: Functions are holders of the snapshot rather than call frames of the dictionary: hundreds
+// and packages, and per holder its script, since scripts shared by URL share a call frame. PERF: Functions are holders of the snapshot rather than call frames of the dictionary: hundreds
 // of thousands of functions take hundreds of ms and a hundred MiB of the heap as call frames, while their scripts
 // take a few ms. A function has many locations (its closures and the objects it constructs), found by their numbers.
 // A snapshot of a thread with profiles takes the scripts of the thread by their ids, the ids of the thread's isolate
@@ -49,6 +49,7 @@ export function resolveHolderLocations(snapshot: HeapSnapshot, dictionary: Dicti
         return {
             locationHolders: new Uint32Array(0),
             holderLocations: new Uint32Array(0),
+            holderScripts: [],
             tree: createHolderTree(dictionary, callFrames, Int32Array.of(ROOT_HOLDER, UNKNOWN_HOLDER))
         };
     }
@@ -60,6 +61,7 @@ export function resolveHolderLocations(snapshot: HeapSnapshot, dictionary: Dicti
     const distinct = distinctLocations(locations, snapshot.nodes.columns.name, nodeFieldCount);
     const functionCount = distinct.firstLocations.length;
     const locationHolders = new Uint32Array(locationCount);
+    const holderScripts: (CpuProScript | null)[] = [];
     const holderNodes = new Int32Array(FUNCTION_HOLDERS + functionCount);
     const callFrameNodes = new Map<number, number>();
 
@@ -81,6 +83,7 @@ export function resolveHolderLocations(snapshot: HeapSnapshot, dictionary: Dicti
         }
 
         holderNodes[FUNCTION_HOLDERS + i] = node;
+        holderScripts.push(script);
     }
 
     for (let i = 0; i < locationCount; i++) {
@@ -90,12 +93,27 @@ export function resolveHolderLocations(snapshot: HeapSnapshot, dictionary: Dicti
     return {
         locationHolders,
         holderLocations: Uint32Array.from(distinct.firstLocations),
+        holderScripts,
         tree: createHolderTree(dictionary, callFrames, holderNodes)
     };
 }
 
-// A holder by its index: a function takes its name, line and column from its first location, its module from
-// the call frame of its script
+// The position of a location in its script, as call frames take theirs. V8 gives positions in the document
+// of a script: an inline script's lines start at its line offset, its first line's columns at its column offset;
+// the offsets of other scripts (eval, wasm) and of scripts of formats without offsets are 0
+function locationScriptPosition(locations: HeapSnapshotTable, location: number, script: CpuProScript | null) {
+    const lineOffset = script?.lineOffset ?? 0;
+    const columnOffset = script?.columnOffset ?? 0;
+    const line = locations.columns.line[location] - lineOffset;
+    const column = line === 0
+        ? locations.columns.column[location] - columnOffset
+        : locations.columns.column[location];
+
+    return { line, column };
+}
+
+// A holder by its index: a function takes its name, line and column in its script from its first location, its
+// module from the call frame of its script
 export function createHolder(snapshot: HeapSnapshot, index: number): HeapSnapshotHolder {
     const { dictionary, nodes, sourceIdToNode } = snapshot.holderTree;
     const callFrame = dictionary[nodes[sourceIdToNode[index]]] as { name: string; module: CpuProModule };
@@ -113,13 +131,14 @@ export function createHolder(snapshot: HeapSnapshot, index: number): HeapSnapsho
     const locations = snapshot.sections.locations as HeapSnapshotTable;
     const location = snapshot.holderLocations[index - FUNCTION_HOLDERS];
     const object = locations.columns.object_index[location] / snapshot.snapshot.meta.node_fields.length;
+    const { line, column } = locationScriptPosition(locations, location, snapshot.holderScripts[index - FUNCTION_HOLDERS]);
 
     return {
         index,
         name: snapshot.strings.get(snapshot.nodes.columns.name[object]),
         module: callFrame.module,
-        line: locations.columns.line[location],
-        column: locations.columns.column[location]
+        line,
+        column
     };
 }
 
@@ -160,13 +179,14 @@ export function subjectHolderEntries(snapshot: HeapSnapshot, subject: HeapSnapsh
                 break;
 
             case 'callFrame': {
-                const location = snapshot.holderLocations[i - FUNCTION_HOLDERS];
+                const script = snapshot.holderScripts[i - FUNCTION_HOLDERS];
 
-                held =
-                    module.script !== null &&
-                    module.script === subject.entry.script &&
-                    locations!.columns.line[location] === subject.entry.line &&
-                    locations!.columns.column[location] === subject.entry.column;
+                if (script !== null && script === subject.entry.script) {
+                    const location = snapshot.holderLocations[i - FUNCTION_HOLDERS];
+                    const { line, column } = locationScriptPosition(locations!, location, script);
+
+                    held = line === subject.entry.line && column === subject.entry.column;
+                }
                 break;
             }
         }
