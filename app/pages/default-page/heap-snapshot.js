@@ -3,7 +3,7 @@ import { sessionExpandState } from '../common.js';
 // input: a heap snapshot
 export const heapObjectLink = {
     view: 'link',
-    href: '="#heap-object:" + id',
+    href: '=id.pageLink("heap-object")',
     text: '=`${name or "(" + type + ")"} @${id}`'
 };
 
