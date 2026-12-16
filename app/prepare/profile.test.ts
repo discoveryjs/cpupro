@@ -306,6 +306,21 @@ describe('profile breakdowns', () => {
         assert.deepEqual([...profile.memline!.allocationIds!], [1, 2, 3, 4]);
     });
 
+    // Consecutive IDs of 32 bits are given by the first one and made when read; other IDs are the input's
+    test.each([
+        { name: 'consecutive', order: 'consecutive', ids: [1, 2, 3, 4], firstId: 1 },
+        { name: 'with gaps', order: 'ascending', ids: [1, 2, 4, 5], firstId: null },
+        { name: 'beyond 32 bits', order: 'consecutive', ids: Float64Array.of(2 ** 32 - 2, 2 ** 32 - 1, 2 ** 32, 2 ** 32 + 1), firstId: null }
+    ] as const)('allocation IDs $name are data of the memline', async row => {
+        const { profile } = await createProfileFixture({ allocationIds: row.ids, allocationIdsOrder: row.order });
+        const memline = profile.memline!;
+        const read = Object.getOwnPropertyDescriptor(memline, 'allocationIds')!.get;
+
+        assert.equal(memline.firstAllocationId, row.firstId);
+        assert.deepEqual([...memline.allocationIds!], [...row.ids]);
+        assert.equal(read !== undefined, row.firstId !== null);
+    });
+
     test.each([
         {
             name: 'combined',

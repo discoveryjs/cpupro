@@ -31,7 +31,8 @@ export const compilationPopulation = `
 export const signalWindows = `
     $origin: timeline.axisStart or 0;
     $ids: timeline.sampleAllocationIds;
-    $allocationIds: memline.allocationIds;
+    $firstAllocationId: memline.firstAllocationId;
+    $allocationIds: $firstAllocationId is number ? null : memline.allocationIds;
     $events: thread.compilations;
     $timed: $events.[tm != null];
     $ranged: $events.[
@@ -47,7 +48,9 @@ export const signalWindows = `
         },
         {
             title: 'Allocations', count: memline.sourceInfo.samples, time: null,
-            ids: $allocationIds ? { start: $allocationIds[0], end: $allocationIds[-1] } : null
+            ids: $firstAllocationId is number
+                ? { start: $firstAllocationId, end: $firstAllocationId + memline.sourceInfo.samples - 1 }
+                : $allocationIds ? { start: $allocationIds[0], end: $allocationIds[-1] } : null
         },
         {
             title: 'Compilation events', count: $events.size(),

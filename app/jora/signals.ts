@@ -384,15 +384,36 @@ type SampleEvents = {
 // record go backward
 export function allocationSampleWindow(profile: SignalsProfile) {
     const sampleIds = profile.timeline?.sampleAllocationIds ?? null;
-    const allocationIds = profile.memline?.allocationIds ?? null;
+    const memline = profile.memline ?? null;
 
-    if (sampleIds === null || allocationIds === null || sampleIds.length === 0 || countInversions(sampleIds) > 0) {
+    if (sampleIds === null || memline === null || sampleIds.length === 0 || countInversions(sampleIds) > 0) {
+        return null;
+    }
+
+    const startId = sampleIds[0];
+    const endId = sampleIds[sampleIds.length - 1];
+    const { firstAllocationId } = memline;
+
+    // Consecutive IDs count the allocations up to an ID from the first ID, reading no IDs
+    if (firstAllocationId !== null) {
+        const count = memline.values.length;
+        const allocationsUpTo = (id: number) => Math.min(Math.max(id - firstAllocationId + 1, 0), count);
+
+        return {
+            start: allocationsUpTo(startId),
+            end: allocationsUpTo(endId)
+        };
+    }
+
+    const { allocationIds } = memline;
+
+    if (allocationIds === null) {
         return null;
     }
 
     return {
-        start: lowerBound(allocationIds, sampleIds[0], true),
-        end: lowerBound(allocationIds, sampleIds[sampleIds.length - 1], true)
+        start: lowerBound(allocationIds, startId, true),
+        end: lowerBound(allocationIds, endId, true)
     };
 }
 

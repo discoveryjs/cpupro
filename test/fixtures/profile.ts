@@ -5,7 +5,7 @@ import { SourceMapping } from '../../app/prepare/preprocessing/source-mapping.js
 import { createProfile, type Profile } from '../../app/prepare/profile.mjs';
 import { createProfileSession } from '../../app/prepare/profile-session.mjs';
 import type { UniformProfilingSession } from '../../app/prepare/formats/types.js';
-import type { CpuProCompilationRecord, CpuProSession, CpuProThread, V8CpuProfile } from '../../app/prepare/types.js';
+import type { AllocationIdVector, CpuProCompilationRecord, CpuProSession, CpuProThread, V8CpuProfile } from '../../app/prepare/types.js';
 import { noopWorkHandler } from '../../app/prepare/misc/work.js';
 import { Population, PopulationFiltered } from '../../app/prepare/computations/population.js';
 import { RangeSelection, RangeView } from '../../app/prepare/computations/range.js';
@@ -28,6 +28,8 @@ export type ProfileFixtureOptions = {
     locationsOnly?: boolean;
     stackOnly?: boolean;
     mapping?: number[];
+    allocationIds?: AllocationIdVector;
+    allocationIdsOrder?: V8CpuProfile['_cpuproAllocationIdsOrder'];
     contexts?: number[];
     allocationSizes?: number[];
     allocationGc?: number[];
@@ -67,7 +69,8 @@ export async function createProfileFixture(options: ProfileFixtureOptions = {}) 
     if (!options.cpuOnly) {
         Object.assign(data, {
             _cpuproAllocationMapping: options.locationsOnly ? undefined : options.mapping || [1, 3, 4],
-            _cpuproAllocationIds: [1, 2, 3, 4],
+            _cpuproAllocationIds: options.allocationIds || [1, 2, 3, 4],
+            _cpuproAllocationIdsOrder: options.allocationIdsOrder,
             _cpuproAllocationSizes: options.allocationSizes || [16, 32, 48, 64],
             _cpuproAllocationGc: options.allocationGc,
             _cpuproAllocationSpaces: options.allocationSpaces,

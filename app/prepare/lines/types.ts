@@ -209,6 +209,7 @@ export type ProfileMemline = ProfileLine & {
     type: 'memline';
     kind: 'memory';
     allocationIds: Uint32Array | Float64Array | null; // the ID of every allocation, ascending
+    firstAllocationId: number | null; // the first of consecutive allocation IDs, null when they aren't consecutive
     compilationOwners: CompilationOwners | null;
 };
 

@@ -1,5 +1,5 @@
 import type { Profile } from '../profile.mjs';
-import type { CpuProCompilationRecord, V8CpuProfile } from '../types.js';
+import type { AllocationIdVector, CpuProCompilationRecord, V8CpuProfile } from '../types.js';
 import type { Metric, ProfileLineAttribute, ProfileLineMethods, ProfileMemline } from './types.js';
 import type { SampledTreeSet } from '../computations/sampled-tree-set.js';
 import { computeCumulative, computeCumulativeEnd, type Population } from '../computations/population.js';
@@ -99,6 +99,62 @@ function createAllocationSourceInfo(allocationSizes: Uint32Array) {
     };
 }
 
+// The first allocation ID when the IDs are consecutive and of 32 bits, as CPU samples record them: the ID of
+// an allocation is the first one plus its index. Null otherwise
+function consecutiveFirstAllocationId(
+    ids: AllocationIdVector | null,
+    order: V8CpuProfile['_cpuproAllocationIdsOrder'] | null
+) {
+    if (ids === null || ids.length === 0 || order !== 'consecutive') {
+        return null;
+    }
+
+    const firstId = ids[0];
+    const lastId = ids[ids.length - 1];
+
+    if (!Number.isInteger(firstId) || firstId < 0 || lastId > 0xffffffff) {
+        return null;
+    }
+
+    return firstId;
+}
+
+// The IDs of allocations are data of the line. Consecutive IDs are given by the first one, so the line keeps no
+// vector of tens of millions of them: the vector is made when read and released once no reader holds it, an own
+// getter as Jora reads own properties. Other IDs are the input's, a JSON input's as the 32-bit IDs CPU samples
+// record. Defined outside of createMemline, so the getter keeps the first ID only
+function defineAllocationIds(line: ProfileMemline, inputIds: AllocationIdVector | null) {
+    const { firstAllocationId } = line;
+    let madeIds: WeakRef<Uint32Array> | null = null;
+
+    if (firstAllocationId === null) {
+        line.allocationIds = Array.isArray(inputIds)
+            ? Uint32Array.from(inputIds)
+            : inputIds;
+
+        return;
+    }
+
+    Object.defineProperty(line, 'allocationIds', {
+        enumerable: true,
+        get() {
+            let ids = madeIds?.deref();
+
+            if (ids === undefined) {
+                ids = new Uint32Array(line.values.length);
+
+                for (let i = 0; i < ids.length; i++) {
+                    ids[i] = firstAllocationId + i;
+                }
+
+                madeIds = new WeakRef(ids);
+            }
+
+            return ids;
+        }
+    });
+}
+
 /**
  * Create memory allocation line from combined profile allocation data.
  * Maps allocation events to CPU samples, then uses CPU profile's trees to compute metrics.
@@ -180,11 +236,10 @@ export async function createMemline(
         createEventClasses(allocationSizes.length, attributes.filter(hasEventFilter))
     );
 
-    // The IDs of allocations are kept as the input gives them; the IDs of a JSON input become the 32-bit IDs
-    // the CPU samples record
-    const allocationIds = Array.isArray(_cpuproAllocationIds)
-        ? Uint32Array.from(_cpuproAllocationIds)
-        : _cpuproAllocationIds ?? null;
+    const firstAllocationId = consecutiveFirstAllocationId(
+        _cpuproAllocationIds ?? null,
+        data._cpuproAllocationIdsOrder ?? null
+    );
 
     const range = new RangeSelection({ name: 'cumulative-allocated-bytes', unit: 'bytes' })
         .view({ start: 0, end: totalAllocationSize });
@@ -212,7 +267,8 @@ export async function createMemline(
         breakdowns: [],
         mappings: Object.create(null),
         signatures: null,
-        allocationIds,
+        allocationIds: null,
+        firstAllocationId,
         compilationOwners: compilationAttributes.owners,
 
         // Important: The methods MUST be defined outside of the function to avoid retaining
@@ -220,6 +276,8 @@ export async function createMemline(
         // used to create the line.
         ...memlineMethods
     };
+
+    defineAllocationIds(line, _cpuproAllocationIds ?? null);
 
     if (cpuPopulation && callStackTreeSet && allocationSamples) {
         const cpuSamplesBreakdown = await work('attribute allocations to CPU call stacks', () => {

@@ -46,6 +46,15 @@ async function createScope(signals: { allocations?: boolean; events?: boolean })
     return profile;
 }
 
+// Consecutive IDs are made when read: a reader taking them from the first ID never reads them
+function denyAllocationIds(profile: Awaited<ReturnType<typeof createProfileFixture>>['profile']) {
+    Object.defineProperty(profile.memline, 'allocationIds', {
+        get() {
+            throw new Error('allocationIds read');
+        }
+    });
+}
+
 describe('scopes', () => {
     test('include event-only threads without borrowing a sampled profile', () => {
         const profile = { timeline: {}, thread: { tid: 1 } };
@@ -242,6 +251,19 @@ describe('windows', () => {
         assert.deepEqual(query(signalWindows)(await create(), {}), windows);
     });
 
+    test('of allocations with consecutive IDs take the IDs from the first one, reading no IDs', async () => {
+        const { profile } = await createProfileFixture({ allocationIdsOrder: 'consecutive' });
+
+        denyAllocationIds(profile);
+
+        assert.deepEqual(query(signalWindows)(profile, {})[1], {
+            title: 'Allocations',
+            count: 4,
+            time: null,
+            ids: { start: 1, end: 4 }
+        });
+    });
+
     test('of events use events with a start on the time axis and with a non-empty range on ids', () => {
         const scope = {
             thread: {
@@ -339,11 +361,19 @@ describe('measurements', () => {
         ['exceeding the stream', [1, 3, 9], { value: 1, of: 4 }, { value: 0, of: 4 }],
         ['going backwards', [1, 0, 4], { value: null, of: 4 }, { value: null, of: 4 }]
     ])('count allocations outside of samples mapped %s', async (_, mapping, before, after) => {
-        const { profile } = await createProfileFixture({ mapping });
-        const rows = measure(profile);
+        // Consecutive IDs count allocations from the first ID, reading no IDs; other IDs are searched
+        for (const allocationIdsOrder of [undefined, 'consecutive'] as const) {
+            const { profile } = await createProfileFixture({ mapping, allocationIdsOrder });
 
-        assert.deepEqual(rows['Allocations before the first sample'], before);
-        assert.deepEqual(rows['Allocations after the last sample'], after);
+            if (allocationIdsOrder === 'consecutive') {
+                denyAllocationIds(profile);
+            }
+
+            const rows = measure(profile);
+
+            assert.deepEqual(rows['Allocations before the first sample'], before);
+            assert.deepEqual(rows['Allocations after the last sample'], after);
+        }
     });
 
     test('count events by duration and allocation range', () => {
