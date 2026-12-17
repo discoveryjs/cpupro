@@ -1,11 +1,11 @@
 import { typeColor, vmFunctionStateTiers } from '../prepare/const.js';
-import { ProfileLine, ProfileLineAttribute, ProfileLineBreakdown, ProfileLineMapping, ProfileLineType } from '../prepare/lines/types.js';
+import { ProfileLine, ProfileLineAttribute, ProfileLineBreakdown, ProfileLineMapping, ProfileLineType, type ProfileMemline } from '../prepare/lines/types.js';
 import { Profile } from '../prepare/profile.mjs';
 import { CpuProCallFrameCode, V8CallFrameCodeType, V8HeapEvent } from '../prepare/types.js';
 import { makeSamplesMask } from './call-tree.js';
 import { sampleRange } from './samples.js';
 import { getProfileOrScopeProfile, resolveScopeProfileLine, resolveScopeProfileLineBreakdown, resolveScopeViewport } from './profile.js';
-import { binningRange, lineViewport, rangeBins, timestampExtent } from './viewport.js';
+import { binningRange, lineExtent, lineViewport, rangeBins, timestampExtent } from './viewport.js';
 import { deriveScope } from './scope.js';
 import { isRange, type Range } from '../prepare/computations/coordinates.js';
 import { PopulationFiltered, type EventReader, type Population } from '../prepare/computations/population.js';
@@ -1033,6 +1033,49 @@ export const methods = {
             color: attributeEntryColor(entry),
             value: totals[index]
         }));
+    },
+
+    // Allocations by their birth epochs, a row per run of the memline's allocationBirthEpochs: the marker of the
+    // collection they were born after, the range of the run on the memline axis and its sizes by lifespan in the
+    // viewport and the filters of the memline, as totals of sections are, whatever the window of histograms
+    // PERF: A run is a range of the axis, so its lifespans are the totals of the attribute over the range
+    allocationBirthEpochRows() {
+        const line = resolveScopeProfileLine('memline', this.context) as ProfileMemline | null;
+        const epochs = line?.allocationBirthEpochs ?? null;
+        const lifespan = line?.attributes.find(attribute => attribute.name === 'allocationLifespan');
+        const breakdown = line?.breakdowns[0];
+
+        if (!line || epochs === null || !lifespan || !breakdown) {
+            return [];
+        }
+
+        const { cumulative, cumulativeEnd } = breakdown.population;
+        const origin = lineExtent(line).start;
+        const position = (event: number) => event < cumulative.length
+            ? origin + cumulative[event]
+            : origin + cumulativeEnd;
+        const rows: {
+            marker: (typeof epochs.dict)[number];
+            range: Range;
+            value: number;
+            lifespans: { entry: unknown; color: string; value: number }[];
+        }[] = [];
+
+        for (let i = 0; i < epochs.starts.length; i++) {
+            const range = { start: position(epochs.starts[i]), end: position(epochs.ends[i]) };
+            const context = { ...this.context, scope: deriveScope(this.context.scope, { line, viewport: range }) };
+            const lifespans = methods.binLineToAxisLine.call({ ...this, context }, line, lifespan, undefined, 1, 'populationViewport')
+                .map(({ entry, color, value }) => ({ entry, color, value }));
+
+            rows.push({
+                marker: epochs.dict[epochs.groups[i]],
+                range,
+                value: lifespans.reduce((sum, lifespan) => sum + lifespan.value, 0),
+                lifespans
+            });
+        }
+
+        return rows;
     },
 
     // Totals of an allocation attribute in the viewport populations of the scope line and the memline, as a single

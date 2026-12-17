@@ -1476,6 +1476,68 @@ test('mapped records of whole targets equal event binning across source range cu
 // Allocation attribute rows: allocationAttributeRows, binAllocationAttribute, viewportAllocationAttribute
 //
 
+test('birth epoch rows give each run its marker, its range on the memline axis and its sizes by lifespan', async () => {
+    const { line, breakdown } = await createLineFixture({
+        type: 'memline',
+        values: new Uint32Array([16, 32, 48, 64])
+    });
+    const context = scopeContext(breakdown);
+    const lifespans = ['alive', 'short-lived', 'long-lived'];
+    const markers = [
+        { epoch: 10, type: 0, lastAllocationId: 0 },
+        { epoch: 11, type: 1, lastAllocationId: 7 },
+        { epoch: 12, type: 2, lastAllocationId: 9 }
+    ];
+    const rows = () => methods.allocationBirthEpochRows.call({ context }).map(row => ({
+        marker: row.marker,
+        range: row.range,
+        value: row.value,
+        lifespans: row.lifespans.map(lifespan => [lifespan.entry, lifespan.value])
+    }));
+
+    line.attributes = [{
+        name: 'allocationLifespan',
+        keys: Uint32Array.of(1, 2, 0, 1),
+        entries: dictEntries(lifespans),
+        dict: lifespans
+    }] as typeof line.attributes;
+    // A run per marker, the marker without allocations of its own taking an empty one
+    Object.assign(line, { allocationBirthEpochs: {
+        name: 'birthEpoch',
+        starts: Uint32Array.of(0, 2, 2),
+        ends: Uint32Array.of(2, 2, 4),
+        groups: Uint32Array.of(0, 1, 2),
+        dict: markers
+    } });
+
+    assert.deepEqual(rows(), [
+        {
+            marker: markers[0],
+            range: { start: 0, end: 48 },
+            value: 48,
+            lifespans: [['alive', 0], ['short-lived', 16], ['long-lived', 32]]
+        },
+        {
+            marker: markers[1],
+            range: { start: 48, end: 48 },
+            value: 0,
+            lifespans: [['alive', 0], ['short-lived', 0], ['long-lived', 0]]
+        },
+        {
+            marker: markers[2],
+            range: { start: 48, end: 160 },
+            value: 112,
+            lifespans: [['alive', 48], ['short-lived', 64], ['long-lived', 0]]
+        }
+    ]);
+
+    // A filter of the memline rejects the long-lived allocation of the first run, a viewport leaves the second run out
+    breakdown.populationViewport.filter.set({ key: 'events', domain: 'event', size: 4, accepts: Uint8Array.of(1, 0, 1, 1) });
+    assert.deepEqual(rows().map(row => row.value), [16, 0, 112]);
+    breakdown.populationViewport.setRanges([{ start: 0, end: 48 }]);
+    assert.deepEqual(rows().map(row => row.value), [16, 0, 0]);
+});
+
 test('allocation attribute rows take dictionary order, entry colors and whole-line totals', async () => {
     const { line, breakdown } = await createLineFixture({
         type: 'memline',

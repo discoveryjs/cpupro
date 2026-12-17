@@ -548,3 +548,17 @@
 .heap-delete-chunks {
     transform: translateY(-1px) scaleY(-1);
 }
+
+/**
+* Allocation epochs
+**/
+.page-default .allocation-epochs-table {
+    grid-column: 1 / 4;
+    position: relative;
+    margin: 4px 0 8px 22px;
+    background-color: var(--discovery-background-color);
+}
+.page-default .allocation-epochs-table .labeled-value-group {
+    display: inline-flex;
+    gap: 1.5ex;
+}

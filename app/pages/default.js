@@ -1,6 +1,7 @@
 /* eslint-env node */
 const { supportedFormats } = require('../prepare/index.js');
 const { sessionExpandState } = require('./common.js');
+const { allocationEpochs } = require('./default-page/allocation-epochs.js');
 const { categoriesFractionBars } = require('./default-page/categories-fraction-bar.js');
 const { chartUsedHeap } = require('./default-page/chart-used-heap.js');
 const { histAllocationCodeType } = require('./default-page/hist-allocation-code-type.js');
@@ -310,6 +311,7 @@ const categoriesTimelineWindow = withLineWindow({
         histAllocationTypes,
         histAllocationLifespan,
         histAllocationGcs,
+        allocationEpochs,
         histAllocationCodeType,
         histAllocationSpaces
     ]
