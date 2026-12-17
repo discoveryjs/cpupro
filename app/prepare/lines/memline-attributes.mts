@@ -18,6 +18,7 @@ import type {
 import type {
     AllocationCodeTypeVector,
     AllocationContextInfoVector,
+    AllocationGcEpoch,
     AllocationGcVector,
     AllocationIdsByGc,
     AllocationIdVector,
@@ -130,11 +131,17 @@ function spaceDictEntry(code: string): AllocationSpaceDictEntry {
     };
 }
 
+// Indices of lifespans in allocTimespan
+const SHORT_LIVED = 1;
+const LONG_LIVED = 2;
+
 // A GC value is the number of the collection a dead allocation died in, then the lifespan bits; 0 is an allocation
 // alive at the end of the recording. Collection numbers of a recording are a narrow range wherever it starts in
 // a process, so the table takes their range after an entry for 0
 function gcAttributesFromValues(
-    gc: AllocationGcVector
+    gc: AllocationGcVector,
+    ids: AllocationIdVector | null,
+    births: AllocationGcEpoch[] | null
 ): [ProfileLineAllocationLifespanAttribute, ProfileLineAllocationGcEpochAttribute] {
     const dict: GcEpochDictEntry[] = [];
     // Entry 0 is for 0, entries from 1 are for collections from the smallest one, so the offset is the value before it
@@ -151,7 +158,6 @@ function gcAttributesFromValues(
     const tableLength = maxEpoch > offset
         ? maxEpoch - offset + 1
         : 1;
-    const epochIndices = new Uint32Array(tableLength);
     const present = new Uint8Array(tableLength);
 
     // 0 is at or below the offset and takes entry 0, no value is beyond the largest one
@@ -163,25 +169,38 @@ function gcAttributesFromValues(
         dict.push(gcEpochEntry(0));
     }
 
+    // Births need the IDs of allocations to place them between the markers
+    const markers = ids !== null
+        ? births
+        : null;
     const epochs = presentTableEpochs(present, offset);
-    const entries = addGcEpochEntries(dict, epochs);
+    const entries = addGcEpochEntries(dict, epochs, markers);
+    const bounds = survivalBounds(epochs, markers);
+    const keyTable = new Uint32Array(tableLength);
+    const boundTable = new Float64Array(tableLength).fill(-1);
 
     for (let i = 0; i < epochs.length; i++) {
-        epochIndices[epochs[i] - offset] = entries[i];
+        keyTable[epochs[i] - offset] = gcKey(entries[i], markers);
+        boundTable[epochs[i] - offset] = bounds[i];
     }
 
-    const values = createDictIndexVector(gc.length, dict.length);
+    const keys = createDictIndexVector(gc.length, gcKeyCount(dict, markers));
 
-    for (let i = 0; i < gc.length; i++) {
-        values[i] = epochIndices[Math.max(gc[i] - offset, 0)];
+    if (markers === null) {
+        for (let i = 0; i < gc.length; i++) {
+            keys[i] = keyTable[Math.max(gc[i] - offset, 0)];
+        }
+    } else {
+        for (let i = 0; i < gc.length; i++) {
+            const index = Math.max(gc[i] - offset, 0);
+
+            keys[i] = ids![i] <= boundTable[index]
+                ? keyTable[index] | 1
+                : keyTable[index];
+        }
     }
 
-    const epochAttribute = gcEpochAttribute(values, dict);
-
-    return [
-        lifespanAttribute(epochAttribute, epochs, entries),
-        epochAttribute
-    ];
+    return gcAttributes(keys, dict, markers);
 }
 
 // GC values present in a table of values from the one after the offset, in ascending order
@@ -198,19 +217,25 @@ function presentTableEpochs(present: Uint8Array, offset: number) {
 }
 
 // Lifespan and GC epoch attributes of allocations from their GC, which comes either as lists of allocation IDs
-// by GC value or as a GC value per allocation
+// by GC value or as a GC value per allocation, and from their births when markers of birth epochs are given
 export function createMemlineGcAttributes(
     _cpuproAllocationGc: AllocationGcVector | null,
     _cpuproAllocationGcIds: AllocationIdsByGc[] | null,
     _cpuproAllocationIds: AllocationIdVector | null,
-    _cpuproAllocationIdsOrder: V8CpuProfileCpuproExtensions['_cpuproAllocationIdsOrder'] | null
+    _cpuproAllocationIdsOrder: V8CpuProfileCpuproExtensions['_cpuproAllocationIdsOrder'] | null,
+    _cpuproAllocationGcEpochs: AllocationGcEpoch[] | null = null
 ) {
     if (_cpuproAllocationGcIds !== null && _cpuproAllocationIds !== null) {
-        return gcAttributesFromIds(_cpuproAllocationGcIds, _cpuproAllocationIds, _cpuproAllocationIdsOrder);
+        return gcAttributesFromIds(
+            _cpuproAllocationGcIds,
+            _cpuproAllocationIds,
+            _cpuproAllocationIdsOrder,
+            _cpuproAllocationGcEpochs
+        );
     }
 
     return _cpuproAllocationGc !== null
-        ? gcAttributesFromValues(_cpuproAllocationGc)
+        ? gcAttributesFromValues(_cpuproAllocationGc, _cpuproAllocationIds, _cpuproAllocationGcEpochs)
         : [];
 }
 
@@ -220,7 +245,8 @@ export function createMemlineGcAttributes(
 function gcAttributesFromIds(
     gcIds: AllocationIdsByGc[],
     ids: AllocationIdVector,
-    idsOrder: V8CpuProfileCpuproExtensions['_cpuproAllocationIdsOrder'] | null
+    idsOrder: V8CpuProfileCpuproExtensions['_cpuproAllocationIdsOrder'] | null,
+    markers: AllocationGcEpoch[] | null
 ): [ProfileLineAllocationLifespanAttribute, ProfileLineAllocationGcEpochAttribute] {
     const dict: GcEpochDictEntry[] = [];
     const epochs = listedEpochs(gcIds);
@@ -234,31 +260,28 @@ function gcAttributesFromIds(
         }
     }
 
+    // Alive allocations take entry 0, and key 0 as well, which the keys start with
     if (listedIds < ids.length) {
         dict.push(gcEpochEntry(0));
     }
 
-    const entries = addGcEpochEntries(dict, epochs);
-    const values = createDictIndexVector(ids.length, dict.length);
+    const entries = addGcEpochEntries(dict, epochs, markers);
+    const bounds = survivalBounds(epochs, markers);
+    const keys = createDictIndexVector(ids.length, gcKeyCount(dict, markers));
     const firstId = consecutiveFirstId(ids, idsOrder);
 
     for (let i = 0; i < gcIds.length; i++) {
-        const keys = Object.keys(gcIds[i]);
+        const lists = Object.keys(gcIds[i]);
 
-        for (let j = 0; j < keys.length; j++) {
-            const gc = parseInt(keys[j]);
-            const entry = entries[lowerBound(epochs, gc)];
+        for (let j = 0; j < lists.length; j++) {
+            const epoch = lowerBound(epochs, parseInt(lists[j]));
+            const key = gcKey(entries[epoch], markers);
 
-            fillAllocationGc(values, ids, firstId, gcIds[i][keys[j]], entry);
+            fillAllocationGc(keys, ids, firstId, gcIds[i][lists[j]], key, bounds[epoch]);
         }
     }
 
-    const epochAttribute = gcEpochAttribute(values, dict);
-
-    return [
-        lifespanAttribute(epochAttribute, epochs, entries),
-        epochAttribute
-    ];
+    return gcAttributes(keys, dict, markers);
 }
 
 // GC values of lists of allocation IDs in ascending order; a list of a collection may be split between chunks
@@ -276,18 +299,23 @@ function listedEpochs(gcIds: AllocationIdsByGc[]) {
     return [...gcValues].sort((a, b) => a - b);
 }
 
-// Allocations of the IDs of a list take the epoch entry of its GC value; when IDs are consecutive, an ID gives its
-// allocation without a search
+// Allocations of the IDs of a list take the key of its GC value, with the bit of survival when their IDs are up to
+// the bound of survivors; when IDs are consecutive, an ID gives its allocation without a search
 function fillAllocationGc(
-    values: Uint8Array | Uint32Array,
+    keys: Uint8Array | Uint32Array,
     ids: AllocationIdVector,
     firstId: number | undefined,
     listIds: Uint32Array,
-    entry: number
+    key: number,
+    survivedUpTo: number
 ) {
     if (firstId !== undefined) {
         for (let i = 0; i < listIds.length; i++) {
-            values[listIds[i] - firstId] = entry;
+            const id = listIds[i];
+
+            keys[id - firstId] = id <= survivedUpTo
+                ? key | 1
+                : key;
         }
     } else {
         let position = 0;
@@ -301,62 +329,123 @@ function fillAllocationGc(
             position = id > previousId
                 ? lowerBoundFrom(ids, id, position)
                 : lowerBound(ids, id);
-            values[position] = entry;
+            keys[position] = id <= survivedUpTo
+                ? key | 1
+                : key;
             previousId = id;
         }
     }
 }
 
-// Lifespans are the low bits of GC values, so allocations of a GC epoch have one lifespan: lifespans are the values
-// of GC epochs with entries of their low bits
-function lifespanAttribute(
-    epochs: ProfileLineAllocationGcEpochAttribute,
-    gcValues: number[], // GC values of collections in ascending order
-    gcEntries: Uint32Array // per GC value: its epoch entry
-): ProfileLineAllocationLifespanAttribute {
-    // Allocations of no collection (0) and epochs missed between collections are alive
-    const entries = new Uint8Array(epochs.dict.length);
+// Per GC value, the last allocation ID of those born before the collection preceding it: those survived a collection
+// before dying in it. Allocations above the bound of the last marker before a collection were born after the
+// collection before it. Without markers births are unknown and no ID is a survivor, the bound being -1
+function survivalBounds(gcValues: number[], markers: AllocationGcEpoch[] | null) {
+    const bounds = new Float64Array(gcValues.length).fill(-1);
 
-    for (let i = 0; i < gcValues.length; i++) {
-        entries[gcEntries[i]] = gcValues[i] & 3;
+    if (markers === null) {
+        return bounds;
     }
 
-    return {
-        name: 'allocationLifespan',
-        keys: epochs.keys,
-        entries,
-        dict: [...allocTimespan]
-    };
+    let marker = 0;
+
+    for (let i = 0; i < gcValues.length; i++) {
+        const epoch = gcValues[i] >>> 2;
+
+        while (marker < markers.length && markers[marker].epoch < epoch) {
+            marker++;
+        }
+
+        if (marker > 0) {
+            bounds[i] = markers[marker - 1].lastAllocationId;
+        }
+    }
+
+    return bounds;
 }
 
-function gcEpochAttribute(
-    values: Uint8Array | Uint32Array,
-    dict: GcEpochDictEntry[]
-): ProfileLineAllocationGcEpochAttribute {
-    return {
-        name: 'allocationGcEpoch',
-        keys: values,
-        entries: dictEntries(dict.length),
-        dict
-    };
+// The key of the GC attributes of an epoch entry: the entry itself, or the entry and a bit of survival of
+// a collection when births are known
+function gcKey(entry: number, markers: AllocationGcEpoch[] | null) {
+    return markers !== null
+        ? entry << 1
+        : entry;
+}
+
+function gcKeyCount(dict: GcEpochDictEntry[], markers: AllocationGcEpoch[] | null) {
+    return markers !== null
+        ? dict.length << 1
+        : dict.length;
+}
+
+// Lifespan and GC epoch attributes sharing the keys of allocations. Allocations of no collection are alive; with
+// births known, those dying in the first collection after their birth are short-lived and those surviving
+// a collection long-lived; without, the type of the collection stands for it, minor or major
+function gcAttributes(
+    keys: Uint8Array | Uint32Array,
+    dict: GcEpochDictEntry[],
+    markers: AllocationGcEpoch[] | null
+): [ProfileLineAllocationLifespanAttribute, ProfileLineAllocationGcEpochAttribute] {
+    const keyCount = gcKeyCount(dict, markers);
+    const epochEntries = createDictIndexVector(keyCount, dict.length);
+    const lifespanEntries = new Uint8Array(keyCount);
+
+    for (let key = 0; key < keyCount; key++) {
+        const entry = markers !== null
+            ? key >>> 1
+            : key;
+        const { type } = dict[entry];
+
+        epochEntries[key] = entry;
+
+        if (markers !== null && type !== 'none') {
+            lifespanEntries[key] = key & 1
+                ? LONG_LIVED
+                : SHORT_LIVED;
+        } else if (type === 'minor') {
+            lifespanEntries[key] = SHORT_LIVED;
+        } else if (type === 'major') {
+            lifespanEntries[key] = LONG_LIVED;
+        }
+    }
+
+    return [
+        {
+            name: 'allocationLifespan',
+            keys,
+            entries: lifespanEntries,
+            dict: [...allocTimespan]
+        },
+        {
+            name: 'allocationGcEpoch',
+            keys,
+            entries: epochEntries,
+            dict
+        }
+    ];
 }
 
 // Entries of GC values in ascending order added to the dictionary, and their indices; collections without allocations
-// of their own between the values take "unknown" entries
-function addGcEpochEntries(dict: GcEpochDictEntry[], epochs: number[]) {
+// of their own between the values take the type of their markers, "unknown" entries without them
+function addGcEpochEntries(dict: GcEpochDictEntry[], epochs: number[], markers: AllocationGcEpoch[] | null) {
+    const markerTypes = new Map<number, number>();
     const entries = new Uint32Array(epochs.length);
     let prevEpochId = -1;
+
+    for (let i = 0; markers !== null && i < markers.length; i++) {
+        markerTypes.set(markers[i].epoch, markers[i].type);
+    }
 
     for (let i = 0; i < epochs.length; i++) {
         const epochId = epochs[i] >>> 2;
 
         if (prevEpochId !== -1) {
             for (let j = prevEpochId + 1; j < epochId; j++) {
-                dict.push({
-                    type: 'unknown',
-                    epoch: j,
-                    color: typeColor.unknown
-                });
+                const type = markerTypes.get(j);
+
+                dict.push(type !== undefined
+                    ? gcEpochEntry(j << 2 | type)
+                    : unknownGcEpochEntry(j));
             }
         }
 
@@ -366,6 +455,14 @@ function addGcEpochEntries(dict: GcEpochDictEntry[], epochs: number[]) {
     }
 
     return entries;
+}
+
+function unknownGcEpochEntry(epochId: number): GcEpochDictEntry {
+    return {
+        type: 'unknown',
+        epoch: epochId,
+        color: typeColor.unknown
+    };
 }
 
 // The lifespan bits of a GC value: 0 is no collection, 1 a minor one, 2 a major one

@@ -57,8 +57,8 @@ test('maps allocation attribute codes to dictionary indices of 1 byte without ch
     const sizes = new Uint32Array([16, 32, 48]);
     const types = new Uint32Array([7, 7, 9]);
     const spaces = new Uint32Array([2, 4, 2]);
-    // GC value is epoch << 2 | lifespan, lifespans 2, 0, 1 differ from the epoch indices
-    const gc = new Uint32Array([0 << 2 | 2, 1 << 2 | 0, 2 << 2 | 1]);
+    // GC value is epoch << 2 | the type of the collection, 0 for alive: lifespans 0, 2, 1 differ from the epoch indices
+    const gc = new Uint32Array([0, 1 << 2 | 2, 2 << 2 | 1]);
     const line = await createAllocationMemline({
         _cpuproAllocationSizes: sizes,
         _cpuproAllocationGc: gc,
@@ -74,12 +74,12 @@ test('maps allocation attribute codes to dictionary indices of 1 byte without ch
     assert.deepEqual(attribute('allocationSpace').keys, new Uint8Array([0, 1, 0]));
     assert.deepEqual(attribute('allocationGcEpoch').keys, new Uint8Array([0, 1, 2]));
     assert.equal(attribute('allocationLifespan').keys, attribute('allocationGcEpoch').keys);
-    assert.deepEqual(entryValues(attribute('allocationLifespan')), [2, 0, 1]);
+    assert.deepEqual(entryValues(attribute('allocationLifespan')), [0, 2, 1]);
     // Queries read the dictionary indices of events, materialized from the keys
-    assert.deepEqual(attribute('allocationLifespan').values, new Uint8Array([2, 0, 1]));
+    assert.deepEqual(attribute('allocationLifespan').values, new Uint8Array([0, 2, 1]));
     assert.deepEqual([...types], [7, 7, 9]);
     assert.deepEqual([...spaces], [2, 4, 2]);
-    assert.deepEqual([...gc], [0 << 2 | 2, 1 << 2 | 0, 2 << 2 | 1]);
+    assert.deepEqual([...gc], [0, 1 << 2 | 2, 2 << 2 | 1]);
 });
 
 // The code types of a memline come from the code types of allocations, the names of the types as V8 tiers are shown

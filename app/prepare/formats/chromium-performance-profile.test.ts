@@ -1129,6 +1129,45 @@ test.each([
     );
 });
 
+// Births: allocations 1-2 after the start of epoch 3, 3-4 after the minor collection 4, 5 after the major 5 and 6 after
+// the minor 6. 1 dies in 4 and 3 in 5, the first collections after their births; 2 dies in 5 and 5 in 7, each after
+// surviving one; 4 and 6 are alive. Without births, the type of a collection stands for the lifespan, so 3 is
+// long-lived by its major collection
+test.each([
+    {
+        births: [
+            { epoch: 3, type: 0, lastAllocationId: 0 },
+            { epoch: 4, type: 1, lastAllocationId: 2 },
+            { epoch: 5, type: 2, lastAllocationId: 4 },
+            { epoch: 6, type: 1, lastAllocationId: 5 }
+        ],
+        lifespans: ['short-lived', 'long-lived', 'short-lived', 'alive', 'long-lived', 'alive'],
+        epochs: ['minor 4', 'major 5', 'minor 6', 'major 7']
+    },
+    {
+        births: null,
+        lifespans: ['short-lived', 'long-lived', 'long-lived', 'alive', 'long-lived', 'alive'],
+        epochs: ['minor 4', 'major 5', 'unknown 6', 'major 7']
+    }
+])('GC attributes of allocations take lifespans from births and deaths when births are given: $births', row => {
+    const ids = [1, 2, 3, 4, 5, 6];
+    const minor4 = 4 << 2 | 1;
+    const major5 = 5 << 2 | 2;
+    const major7 = 7 << 2 | 2;
+    const gcIds = [{ [minor4]: Uint32Array.of(1), [major5]: Uint32Array.of(2, 3), [major7]: Uint32Array.of(5) }];
+    const gc = [minor4, major5, major5, 0, major7, 0];
+    const attributeOf = (lists: boolean) => lists
+        ? createMemlineGcAttributes(null, gcIds, ids, 'consecutive', row.births)
+        : createMemlineGcAttributes(gc, null, ids, 'consecutive', row.births);
+
+    for (const lists of [true, false]) {
+        const [lifespan, epoch] = attributeOf(lists);
+
+        assert.deepEqual(ids.map((_, i) => lifespan.dict[lifespan.entries[lifespan.keys[i]]]), row.lifespans);
+        assert.deepEqual(epoch.dict.slice(1).map(entry => `${entry.type} ${entry.epoch}`), row.epochs);
+    }
+});
+
 test.each([
     { values: [], order: undefined },
     { values: [10], order: 'consecutive' },
