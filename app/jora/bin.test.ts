@@ -371,22 +371,23 @@ const sinkIdCoverage = [
     }
 ];
 
-test.each([0, 1, 7, 0xffffffff].flatMap(sinkId => sinkIdCoverage.map(row => ({ sinkId, ...row }))))(
+// A population's sink is the first ID after its samples: samples from 0, 1 and 6 put it at 2, 3 and 8
+test.each([0, 1, 6].flatMap(firstSample => sinkIdCoverage.map(row => ({ firstSample, sinkId: firstSample + 2, ...row }))))(
     'binning excludes sink ID $sinkId without excluding other sample IDs ($label)',
     async row => {
         const context = await createContext({
             type: 'memline',
             origin: 0,
             values: new Uint32Array([10, 10, 10, 10]),
-            samples: new Uint32Array([2, 2, 3, 3])
+            samples: Uint32Array.from([0, 0, 1, 1], offset => row.firstSample + offset)
         }, { start: 0, end: 40 });
         const viewport = context.scope.breakdown.populationWindow;
-        const metrics = createFlatMetrics([category], new Uint32Array(8));
-        const mask = new Uint8Array(8).fill(1);
+        const metrics = createFlatMetrics([category], new Uint32Array(10));
+        // Masks take every ID, the sink too
+        const mask = new Uint8Array(10).fill(1);
 
         viewport.setRanges(row.ranges);
-        Object.defineProperty(viewport, 'sinkId', { value: row.sinkId });
-        // The first and the last events are rejected: destinations are [sink, 2, 3, sink]
+        // The first and the last events are rejected: destinations are [sink, first, first + 1, sink]
         viewport.filter.set({
             key: 'edges',
             domain: 'event',
@@ -394,11 +395,48 @@ test.each([0, 1, 7, 0xffffffff].flatMap(sinkId => sinkIdCoverage.map(row => ({ s
             accepts: Uint8Array.of(0, 1, 1, 0)
         });
 
+        assert.equal(viewport.sinkId, row.sinkId);
         assert.deepEqual(methods.binCallsFromMask.call({ context }, mask, 8), row.expected);
         assert.deepEqual(methods.binCallsFromMask.call({ context }, treeMethods.samplesMask(metrics, category), 8), row.expected);
-        assert.deepEqual([...mask], new Array(8).fill(1));
+        assert.deepEqual([...mask], new Array(10).fill(1));
     }
 );
+
+test.each([
+    { label: 'whole', ranges: null },
+    { label: 'fractional ranges', ranges: [{ start: 1003.5, end: 2410.25 }, { start: 2900, end: 6001.75 }] }
+])('mask bins under event acceptance equal bins of runs of their compiled destinations ($label)', async row => {
+    const next = sequence(11);
+    const eventCount = 600;
+    const values = Uint32Array.from({ length: eventCount }, () => next(4) === 0 ? 0 : next(60));
+    const samples = Uint32Array.from({ length: eventCount }, () => next(9));
+    const accepts = Uint8Array.from({ length: eventCount }, () => next(3) === 0 ? 0 : 1);
+    // Masks of the samples, none taking 9, the sample the compiled destinations of rejected events become
+    const masks = [
+        Uint8Array.from({ length: 10 }, (_, sample) => sample % 4 === 1 || sample === 9 ? 0 : 1),
+        Uint8Array.from({ length: 10 }, (_, sample) => sample % 2 === 0 && sample !== 9 ? 1 : 0),
+        Uint8Array.from({ length: 10 }, (_, sample) => sample === 3 ? 1 : 0)
+    ];
+    const window = { start: 812.5, end: 7340.25 };
+    const context = await createContext({ type: 'memline', origin: 0, values, samples }, window);
+    const viewport = context.scope.breakdown.populationWindow;
+
+    viewport.setRanges(row.ranges);
+    viewport.filter.set({ key: 'events', domain: 'event', size: eventCount, accepts });
+
+    const destinations = Uint32Array.from(viewport.samples, sample => sample === viewport.sinkId ? 9 : sample);
+    const expectedContext = await createContext({ type: 'memline', origin: 0, values, samples: destinations }, window);
+
+    expectedContext.scope.breakdown.populationWindow.setRanges(row.ranges);
+
+    for (const n of [1, 7, 50, 500]) {
+        const bins = methods.binCallsFromMasks.call({ context }, masks, n);
+
+        for (let m = 0; m < masks.length; m++) {
+            assertClose(bins[m], methods.binCallsFromMask.call({ context: expectedContext }, masks[m], n));
+        }
+    }
+});
 
 test('histogram bins and counters ignore selection ranges and filters', async () => {
     const context = await createContext();

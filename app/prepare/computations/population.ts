@@ -337,6 +337,14 @@ export class PopulationFiltered extends Observer {
         return this.#samples!;
     }
 
+    // Whether a population or its sources accept events one by one, not only by their samples
+    static isEventFiltered(population: Population | PopulationFiltered): population is PopulationFiltered {
+        return population instanceof PopulationFiltered && (
+            population.#acceptedEvents !== null ||
+            PopulationFiltered.isEventFiltered(population.source)
+        );
+    }
+
     // Runs of consecutive events of one destination; built on the first read after destinations change
     get destinationRuns(): DestinationRuns {
         // Without own masks and event acceptance every event keeps the source destination

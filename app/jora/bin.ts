@@ -145,24 +145,128 @@ function makeSampleBins(
     return bins;
 }
 
-function makeViewportBins(n: number, mask: Uint8Array, viewport: Population | PopulationFiltered, total: number, skip: number) {
-    const { ranges } = viewport;
+// Bins of the accepted events of masks within a range of the grid under acceptance of events: the whole events of
+// a bin are an interval and an event crossing the bounds of bins is an interval of its own, all totalled for all
+// masks at once from the records of their parts; a crossing event adds its overlap with a bin to the masks taking it
+// PERF: Destinations of accepted events aren't compiled, and runs of them are about as many as the events
+function makeAcceptedEventBins(
+    n: number,
+    masks: Uint8Array[],
+    viewport: PopulationFiltered,
+    total: number,
+    skip: number,
+    range: Range
+) {
+    const { cumulative, cumulativeEnd } = viewport.population;
+    const eventCount = cumulative.length;
+    const step = sampleBinStep(total, n);
+    const lastBin = n - 1;
+    const firstBin = Math.min(lastBin, Math.floor(range.start / step));
+    const binCount = Math.min(lastBin, Math.floor(range.end / step)) - firstBin + 1;
+    const position = (event: number) => event < eventCount
+        ? cumulative[event]
+        : cumulativeEnd;
+    // Nondecreasing bounds of intervals of events, an interval by the index of its first bound
+    const bounds: number[] = [];
+    const wholeIntervals = new Int32Array(binCount).fill(-1);
+    const crossingIntervals = new Map<number, number>();
+    const crossings: { interval: number; bin: number; value: number }[] = [];
+    const addInterval = (start: number, end: number) => {
+        if (bounds.length === 0 || bounds[bounds.length - 1] !== start) {
+            bounds.push(start);
+        }
 
-    if (ranges === null) {
-        return makeSampleBins(n, mask, viewport, total, skip);
+        bounds.push(end);
+
+        return bounds.length - 2;
+    };
+    const addCrossing = (event: number, bin: number, value: number) => {
+        let interval = crossingIntervals.get(event);
+
+        if (interval === undefined) {
+            interval = addInterval(event, event + 1);
+            crossingIntervals.set(event, interval);
+        }
+
+        crossings.push({ interval, bin, value });
+    };
+
+    for (let i = 0; i < binCount; i++) {
+        const bin = firstBin + i;
+        // The last bin takes the rest, positions at the end of the grid may round past it
+        const gridEnd = bin === lastBin
+            ? range.end
+            : Math.min(range.end, (bin + 1) * step);
+        const binStart = Math.max(range.start, bin * step) - skip;
+        const binEnd = gridEnd - skip;
+        // The whole events of the bin: the first event starting in it, and the end of the events ending in it
+        const wholeStart = lowerBound(cumulative, binStart);
+        const wholeEnd = cumulativeEnd <= binEnd
+            ? eventCount
+            : Math.max(0, lowerBound(cumulative, binEnd, true) - 1);
+
+        // One event spans the bin
+        if (wholeStart > wholeEnd) {
+            addCrossing(wholeEnd, bin, binEnd - binStart);
+            continue;
+        }
+
+        // The event crossing the start of the bin, its whole events, the event crossing its end
+        if (wholeStart > 0 && position(wholeStart) > binStart) {
+            addCrossing(wholeStart - 1, bin, position(wholeStart) - binStart);
+        }
+
+        wholeIntervals[i] = addInterval(wholeStart, wholeEnd);
+
+        if (wholeEnd < eventCount && position(wholeEnd) < binEnd) {
+            addCrossing(wholeEnd, bin, binEnd - position(wholeEnd));
+        }
     }
 
-    const bins = new Float64Array(n);
+    const { counts, totals } = viewport.maskIntervalTotals(Uint32Array.from(bounds), masks);
+
+    return masks.map((_, m) => {
+        const bins = new Float64Array(n);
+
+        for (let i = 0; i < binCount; i++) {
+            if (wholeIntervals[i] !== -1) {
+                bins[firstBin + i] += totals[m][wholeIntervals[i]];
+            }
+        }
+
+        for (const { interval, bin, value } of crossings) {
+            if (counts[m][interval] > 0) {
+                bins[bin] += value;
+            }
+        }
+
+        return bins;
+    });
+}
+
+// Bins of masks over the ranges of a population: runs of destinations while samples alone are accepted, the records
+// of all masks at once under acceptance of events
+function makeViewportBins(n: number, masks: Uint8Array[], viewport: Population | PopulationFiltered, total: number, skip: number) {
+    const { ranges } = viewport;
+    const rangeBins = (range: Range) => PopulationFiltered.isEventFiltered(viewport)
+        ? makeAcceptedEventBins(n, masks, viewport, total, skip, range)
+        : masks.map(mask => makeSampleBins(n, mask, viewport, total, skip, range));
+
+    if (ranges === null) {
+        return rangeBins({ start: 0, end: total });
+    }
+
+    const bins = masks.map(() => new Float64Array(n));
 
     for (const range of ranges) {
         const start = Math.max(0, range.start + skip);
         const end = Math.min(total, range.end + skip);
 
         if (start < end) {
-            const part = makeSampleBins(n, mask, viewport, total, skip, { start, end });
+            const parts = rangeBins({ start, end });
 
-            for (let index = 0; index < n; index++) {
-                bins[index] += part[index];
+            for (let m = 0; m < masks.length; m++) {
+                addBins(bins[m], parts[m]);
             }
         }
     }
@@ -1215,11 +1319,16 @@ export const methods = {
     },
 
     binCallsFromMask(mask: Uint8Array, n = 500, lineTree?: ProfileLineBreakdown | string) {
+        return methods.binCallsFromMasks.call(this, [mask], n, lineTree)[0];
+    },
+
+    // Bins of masks over the window population, all masks binned together
+    binCallsFromMasks(masks: Uint8Array[], n = 500, lineTree?: ProfileLineBreakdown | string) {
         const resolvedLineTree = resolveScopeProfileLineBreakdown(lineTree, null, this.context) as ProfileLineBreakdown;
         const { total, skip } = binningRange(resolvedLineTree.line, resolveScopeViewport(null, this.context), n);
-        const bins = makeViewportBins(n, mask, resolvedLineTree.populationWindow, total, skip);
+        const bins = makeViewportBins(n, masks, resolvedLineTree.populationWindow, total, skip);
 
-        return Array.from(bins);
+        return bins.map(maskBins => Array.from(maskBins));
     },
 
     binSignals(treeMetrics, options: BinOptions) {
@@ -1236,7 +1345,7 @@ export const methods = {
         const mask = makeSamplesMask(treeMetrics, test);
         // Signals of the whole recording, e.g. an overview of profiles to choose the viewport on: neither the viewport
         // nor filters apply
-        const bins = makeViewportBins(n, mask, resolvedLineTree.population, total ?? axisTotal, skip);
+        const [bins] = makeViewportBins(n, [mask], resolvedLineTree.population, total ?? axisTotal, skip);
 
         return bins;
     },

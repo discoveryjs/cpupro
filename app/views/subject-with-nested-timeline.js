@@ -37,16 +37,22 @@ discovery.view.define('subject-with-nested-timeline', withLineWindow({
         $viewport: #.scope.viewport;
         $binCount: #.binCount;
         $binSize: ($viewport.end - $viewport.start) / $binCount;
-        $totalValueBins: subtree.mask.binCallsFromMask($binCount, scopeBreakdown);
+        $nested: nested;
+        // A mapping flattens typed arrays, a reduction keeps the masks whole
+        $masks: [subtree.mask, mask] + $nested.reduce(=> $$ + [$.mask], []);
+        $bins: $masks.binCallsFromMasks($binCount, scopeBreakdown);
+        $totalValueBins: $bins[0];
+        $subjectBins: $bins[1];
+        $nestedBins: $bins[2:];
 
         {
             $binSize,
             $totalValueBins,
-            bins: mask.binCallsFromMask($binCount),
-            nested: nested.({
+            bins: $subjectBins,
+            nested: $nested.({
                 ...,
                 $binSize,
-                bins: mask.binCallsFromMask($binCount),
+                bins: $nestedBins[$nested.indexOf($)],
                 $totalValueBins
             })
         }
