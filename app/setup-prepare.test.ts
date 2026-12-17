@@ -581,6 +581,37 @@ test('heap snapshots of trace metadata take the threads of their isolates', asyn
     ]);
 });
 
+// Allocations of a capture alive in a heap snapshot of its isolate are paired with the IDs of their objects: the string
+// of ID 5 links allocation 2, the root of ID 1 links none
+test('objects of a heap snapshot of trace metadata link their allocations', async () => {
+    const base = { pid: 1, tid: 2, ph: 'P', cat: 'profile', id: 'capture' };
+    const data = await prepareData({
+        traceEvents: [
+            { ...base, ts: 100, name: 'Profile', args: { data: { startTime: 100, isolate: 'main' } } },
+            {
+                ...base,
+                ts: 110,
+                name: 'ProfileChunk',
+                args: { data: { isolate: 'main', allocationSamples: { ids: [1, 2, 3], sizes: [16, 40, 32] } } }
+            },
+            {
+                ...base,
+                ts: 120,
+                name: 'ProfileChunk',
+                args: { data: { isolate: 'main', allocationHeapObjectIds: { allocationIds: '[2]', heapObjectIds: '[5]' } } }
+            }
+        ],
+        metadata: { heapSnapshots: [await metadataHeapSnapshot(heapSnapshotText, 'main')] }
+    });
+    const [heapSnapshot] = data.heapSnapshots;
+    const allocationsOf = (index: number) =>
+        heapSnapshot.objects[index].allocations.map(({ index, id, size }) => ({ index, id, size }));
+
+    assert.equal(heapSnapshot.allocations!.memline, data.profiles[0].lines.find(line => line.type === 'memline'));
+    assert.deepEqual(allocationsOf(2), [{ index: 1, id: 2, size: 40 }]);
+    assert.deepEqual(allocationsOf(0), []);
+});
+
 // An inline script starts at line 3, column 4 of its document: the profile and the snapshot give Foo's position
 // in the document, 3:6, while the call frame and the holder take it in the script, 0:2, so the call frame holds Foo
 test('a heap snapshot beside a trace takes the positions of holders in the scripts of the profile', async () => {

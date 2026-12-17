@@ -17,6 +17,8 @@ import {
     type InheritedValues
 } from './heap-snapshot-graph.js';
 import { classRetainingPaths, createClassTree, type HeapSnapshotClassTree } from './heap-snapshot-class-tree.js';
+import { linkHeapSnapshotAllocations, type HeapSnapshotAllocations } from './heap-snapshot-allocations.js';
+import type { ProfileMemline } from './lines/types.js';
 import {
     FUNCTION_HOLDERS,
     UNKNOWN_HOLDER,
@@ -76,6 +78,9 @@ export class HeapSnapshot {
         );
 
         heapSnapshot.holderTrees = await createSampledTreeSet(dictionary, heapSnapshot.holderTree, work);
+        heapSnapshot.allocations = await work('link objects to allocations', () =>
+            linkThreadAllocations(heapSnapshot)
+        );
 
         return heapSnapshot;
     }
@@ -99,6 +104,7 @@ export class HeapSnapshot {
     holders: readonly HeapSnapshotHolder[]; // by their indices, made when read
     holderTree: HeapSnapshotHolderTree;
     holderTrees: SampledTreeSet | null = null;
+    allocations: HeapSnapshotAllocations | null = null; // the links of objects to allocations of the thread's capture
 
     #firstEdges: Uint32Array | null = null;
     #retainers: ReturnType<typeof computeRetainers> | null = null;
@@ -495,4 +501,21 @@ export function nodeTypeNames(snapshot: V8HeapSnapshot['snapshot']) {
 
 export function edgeTypeNames(snapshot: V8HeapSnapshot['snapshot']) {
     return snapshot.meta.edge_types[snapshot.meta.edge_fields.indexOf('type')] as string[];
+}
+
+// The links of a snapshot's objects to the allocations of the capture of its thread that paired them with objects
+function linkThreadAllocations(heapSnapshot: HeapSnapshot) {
+    for (const profile of heapSnapshot.thread.profiles) {
+        for (const line of profile.lines) {
+            const memline = line.type === 'memline'
+                ? line as ProfileMemline
+                : null;
+
+            if (memline !== null && memline.allocationHeapObjectIds !== null) {
+                return linkHeapSnapshotAllocations(heapSnapshot.nodes.columns.id, memline);
+            }
+        }
+    }
+
+    return null;
 }

@@ -11,6 +11,7 @@ import { Population, PopulationFiltered } from '../computations/population';
 import { Profile } from '../profile.mjs';
 import {
     AllocationGcEpoch,
+    AllocationHeapObjectIds,
     CpuProCallFrame,
     CpuProCategory,
     CpuProCompilationSubject,
@@ -221,6 +222,7 @@ export type ProfileMemline = ProfileLine & {
     kind: 'memory';
     allocationIds: Uint32Array | Float64Array | null; // the ID of every allocation, ascending
     firstAllocationId: number | null; // the first of consecutive allocation IDs, null when they aren't consecutive
+    allocationHeapObjectIds: AllocationHeapObjectIds | null; // allocations alive in heap snapshots, by their objects
     compilationOwners: CompilationOwners | null;
     allocationBirthEpochs: AllocationBirthEpochs | null;
 };

@@ -1,0 +1,168 @@
+import type { HeapSnapshotColumn } from './formats/heap-snapshot.js';
+import type { ProfileMemline } from './lines/types.js';
+import { countingSort, createUint32Progression } from './misc/utils.js';
+
+// The links of a heap snapshot's objects to their allocations: the allocations a capture of the snapshot's thread
+// recorded and found alive in the snapshot, paired with the IDs of their objects, the IDs of nodes. An allocation
+// links one object; an object may link several allocations, e.g. a string normalized into another. Objects of no
+// link were allocated before the capture or out of its sight, e.g. the backing stores of array buffers
+export type HeapSnapshotAllocations = {
+    memline: ProfileMemline;
+    nodes: Uint32Array; // per link: its node, ascending
+    allocations: Uint32Array; // per link: the index of its allocation in the memline
+};
+
+const NO_ALLOCATION = 0xffffffff;
+
+// PERF: The IDs of nodes ascend but for a few hundred descents over tens of millions of nodes, so the pairs ordered
+// by object IDs are merged with the nodes, a binary search at a descent: ~80 ms over 25M nodes against ~300 ms
+// of a hash lookup per node. Pairs are ordered by a radix sort of their IDs
+export function linkHeapSnapshotAllocations(
+    nodeIds: HeapSnapshotColumn,
+    memline: ProfileMemline
+): HeapSnapshotAllocations | null {
+    const pairs = memline.allocationHeapObjectIds;
+
+    if (pairs === null) {
+        return null;
+    }
+
+    const pairAllocations = resolvePairAllocations(memline, pairs.allocationIds);
+    const latest = latestPairs(pairAllocations);
+    const byObjectId = orderByUint32(latest, pairs.heapObjectIds);
+    const { nodes, links } = mergeNodes(nodeIds, pairs.heapObjectIds, byObjectId);
+    const allocations = new Uint32Array(links.length);
+
+    for (let i = 0; i < links.length; i++) {
+        allocations[i] = pairAllocations[links[i]];
+    }
+
+    return { memline, nodes, allocations };
+}
+
+// Per pair: the index of its allocation in the memline, NO_ALLOCATION for an allocation the memline lacks
+function resolvePairAllocations(memline: ProfileMemline, allocationIds: Uint32Array) {
+    const { firstAllocationId } = memline;
+    const count = memline.values.length;
+    const result = new Uint32Array(allocationIds.length).fill(NO_ALLOCATION);
+
+    if (firstAllocationId !== null) {
+        for (let i = 0; i < allocationIds.length; i++) {
+            const index = allocationIds[i] - firstAllocationId;
+
+            if (index >= 0 && index < count) {
+                result[i] = index;
+            }
+        }
+    } else if (memline.allocationIds !== null) {
+        const ids = memline.allocationIds;
+
+        for (let i = 0; i < allocationIds.length; i++) {
+            const id = allocationIds[i];
+            const index = lowerBound(ids, id);
+
+            if (index < count && ids[index] === id) {
+                result[i] = index;
+            }
+        }
+    }
+
+    return result;
+}
+
+// The pairs of allocations the memline has, an allocation by its latest pair, since an allocation comes again only
+// when the IDs of objects were reset
+function latestPairs(pairAllocations: Uint32Array) {
+    const byAllocation = orderByUint32(createUint32Progression(pairAllocations.length), pairAllocations);
+    const result = new Uint32Array(byAllocation.length);
+    let count = 0;
+
+    for (let i = 0; i < byAllocation.length; i++) {
+        const pair = byAllocation[i];
+        const allocation = pairAllocations[pair];
+        const nextAllocation = i + 1 < byAllocation.length
+            ? pairAllocations[byAllocation[i + 1]]
+            : NO_ALLOCATION;
+
+        // pairs of an allocation keep their order, the last one is the latest
+        if (allocation !== NO_ALLOCATION && allocation !== nextAllocation) {
+            result[count] = pair;
+            count++;
+        }
+    }
+
+    return result.subarray(0, count);
+}
+
+// Indices in a stable ascending order of their 32-bit values, by a counting sort of 16-bit digits
+function orderByUint32(indices: Uint32Array, values: Uint32Array) {
+    const keys = new Uint32Array(values.length);
+
+    for (let i = 0; i < values.length; i++) {
+        keys[i] = values[i] & 0xffff;
+    }
+
+    const lowDigitOrder = countingSort(indices, keys, 0x10000);
+
+    for (let i = 0; i < values.length; i++) {
+        keys[i] = values[i] >>> 16;
+    }
+
+    return countingSort(lowDigitOrder, keys, 0x10000);
+}
+
+// The links of nodes to the pairs of their IDs, in the order of nodes
+function mergeNodes(nodeIds: HeapSnapshotColumn, objectIds: Uint32Array, byObjectId: Uint32Array) {
+    const pairCount = byObjectId.length;
+    const sortedIds = new Float64Array(pairCount);
+    const nodes = new Uint32Array(pairCount);
+    const links = new Uint32Array(pairCount);
+    let count = 0;
+    let cursor = 0;
+
+    for (let i = 0; i < pairCount; i++) {
+        sortedIds[i] = objectIds[byObjectId[i]];
+    }
+
+    for (let node = 0; node < nodeIds.length; node++) {
+        const id = nodeIds[node];
+
+        if (node > 0 && id < nodeIds[node - 1]) {
+            cursor = lowerBound(sortedIds, id);
+        }
+
+        while (cursor < pairCount && sortedIds[cursor] < id) {
+            cursor++;
+        }
+
+        while (cursor < pairCount && sortedIds[cursor] === id) {
+            nodes[count] = node;
+            links[count] = byObjectId[cursor];
+            count++;
+            cursor++;
+        }
+    }
+
+    return {
+        nodes: nodes.slice(0, count),
+        links: links.subarray(0, count)
+    };
+}
+
+// The first index of a value not less than the given one in ascending values
+export function lowerBound(values: ArrayLike<number>, value: number) {
+    let low = 0;
+    let high = values.length;
+
+    while (low < high) {
+        const middle = (low + high) >>> 1;
+
+        if (values[middle] < value) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low;
+}

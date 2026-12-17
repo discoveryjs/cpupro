@@ -38,7 +38,7 @@ async function createSnapshot() {
 
     return HeapSnapshot.create(
         extractFromHeapSnapshot(decoded),
-        {} as CpuProThread,
+        { profiles: [] } as unknown as CpuProThread,
         new Dictionary(() => {}),
         null,
         noopWorkHandler

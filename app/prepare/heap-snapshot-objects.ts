@@ -1,7 +1,9 @@
 import type { HeapSnapshotTable } from './formats/heap-snapshot.js';
 import type { HeapSnapshotHolder } from './heap-snapshot-holders.js';
+import type { ProfileMemline } from './lines/types.js';
 import { edgeTypeNames, nodeTypeNames, type HeapSnapshot, type HeapSnapshotClass } from './heap-snapshot.js';
 import { edgeOwner } from './heap-snapshot-graph.js';
+import { lowerBound } from './heap-snapshot-allocations.js';
 
 // A reference of a snapshot's object: its type, its name (a property name, or an index of an element or a hidden
 // edge) and the indices of the nodes it is from and to
@@ -28,6 +30,16 @@ export type HeapSnapshotObject = {
     readonly retainers: HeapSnapshotReference[];
     readonly location: HeapSnapshotHolder | null;
     readonly holder: HeapSnapshotHolder;
+    readonly allocations: HeapSnapshotObjectAllocation[];
+};
+
+// An allocation of an object, an event of the memline of its thread's capture: its index and ID, and its size,
+// which may exceed the object's self size by an allocation memento and by the slack trimmed off the object
+export type HeapSnapshotObjectAllocation = {
+    memline: ProfileMemline;
+    index: number;
+    id: number;
+    size: number;
 };
 
 // The objects of a snapshot by the indices of their nodes
@@ -115,10 +127,46 @@ function createObject(snapshot: HeapSnapshot, index: number): HeapSnapshotObject
         holder: {
             enumerable: true,
             get: () => snapshot.holders[snapshot.nodeHolders[index]]
+        },
+        allocations: {
+            enumerable: true,
+            get: () => objectAllocations(snapshot, index)
         }
     });
 
     return object;
+}
+
+// The allocations an object is linked to, its links found by a binary search of its node
+function objectAllocations(snapshot: HeapSnapshot, index: number) {
+    const result: HeapSnapshotObjectAllocation[] = [];
+
+    if (snapshot.allocations === null) {
+        return result;
+    }
+
+    const { memline, nodes, allocations } = snapshot.allocations;
+    const { firstAllocationId } = memline;
+    let link = lowerBound(nodes, index);
+
+    // the links of a node are side by side, nodes ascend
+    while (link < nodes.length && nodes[link] === index) {
+        const allocation = allocations[link];
+        // consecutive IDs are made whole when read, so an ID of them is computed
+        const id = firstAllocationId !== null
+            ? firstAllocationId + allocation
+            : memline.allocationIds![allocation];
+
+        result.push({
+            memline,
+            index: allocation,
+            id,
+            size: memline.values[allocation]
+        });
+        link++;
+    }
+
+    return result;
 }
 
 // The function of an object's location, found by a scan of the objects of locations

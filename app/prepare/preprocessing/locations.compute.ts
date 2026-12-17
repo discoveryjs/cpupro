@@ -1,4 +1,4 @@
-import { createUint32Progression, powerOfTwoCapacity } from '../misc/utils.js';
+import { countingSort, createUint32Progression, powerOfTwoCapacity } from '../misc/utils.js';
 import { createComputeBuffer, wasmBacked, type WasmExports } from '../computations/compute-wasm.js';
 import locationsWasm from './locations.compute.wasm';
 
@@ -247,26 +247,4 @@ function hashSite(owner: number, offset: number, context: number) {
     const hash = Math.imul(key, 0x9e3779b1);
 
     return (hash ^ (hash >>> 16)) >>> 0;
-}
-
-// Indices in a stable order of their keys, the keys are below the key count
-function countingSort(indices: Uint32Array, keys: Uint32Array, keyCount: number) {
-    const keyStarts = new Uint32Array(keyCount + 1);
-    const sorted = new Uint32Array(indices.length);
-
-    for (let i = 0; i < indices.length; i++) {
-        keyStarts[keys[indices[i]] + 1]++;
-    }
-
-    for (let i = 0; i < keyCount; i++) {
-        keyStarts[i + 1] += keyStarts[i];
-    }
-
-    for (let i = 0; i < indices.length; i++) {
-        const index = indices[i];
-
-        sorted[keyStarts[keys[index]]++] = index;
-    }
-
-    return sorted;
 }

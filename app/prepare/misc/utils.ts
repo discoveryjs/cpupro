@@ -87,6 +87,29 @@ export function createUint32Progression(length: number) {
 
     return result;
 }
+
+// Indices in a stable order of their keys, the keys are below the key count
+export function countingSort(indices: Uint32Array, keys: Uint32Array, keyCount: number) {
+    const keyStarts = new Uint32Array(keyCount + 1);
+    const sorted = new Uint32Array(indices.length);
+
+    for (let i = 0; i < indices.length; i++) {
+        keyStarts[keys[indices[i]] + 1]++;
+    }
+
+    for (let i = 0; i < keyCount; i++) {
+        keyStarts[i + 1] += keyStarts[i];
+    }
+
+    for (let i = 0; i < indices.length; i++) {
+        const index = indices[i];
+
+        sorted[keyStarts[keys[index]]++] = index;
+    }
+
+    return sorted;
+}
+
 export function createInt32Progression(length: number) {
     const result = new Int32Array(length);
 
