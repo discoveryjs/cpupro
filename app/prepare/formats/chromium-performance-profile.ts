@@ -3,6 +3,7 @@
 import { getNumericArrayOrder } from './utils.js';
 import { isInt32Vector, isNumberVector, isUint32Vector } from '../misc/utils.js';
 import { type Diagnose, diagnoseToConsole } from '../diagnostics.js';
+import { extractTraceHeapSnapshots } from './heap-snapshot.js';
 import type {
     Ownership,
     UniformCompilationRecord,
@@ -483,6 +484,9 @@ export function extractFromChromiumPerformanceProfile(
     const sourceMapByUrlDuplicates = new Set<string>();
     const sourceMapBySourceMapUrl = new Map<string, ProfileSourceMap>();
 
+    // Heap snapshots of the trace object, beside its events or in its metadata
+    const heapSnapshots = extractTraceHeapSnapshots(events, diagnose);
+
     // JSON Object Format
     if ('traceEvents' in events) {
         metadata = events.metadata || {};
@@ -876,6 +880,7 @@ export function extractFromChromiumPerformanceProfile(
             .sort((a, b) => a.pid - b.pid || a.tid - b.tid),
 
         profiles,
+        heapSnapshots,
 
         ownership: metadata.ownership ?? null
     };

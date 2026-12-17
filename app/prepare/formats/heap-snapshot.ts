@@ -1,3 +1,5 @@
+import { getIterableFromStream, getReadableStreamFromSource } from '@discoveryjs/discovery/lib/core/utils/web-stream.js';
+import type { Diagnose } from '../diagnostics.js';
 import { HeapSnapshotStringArray, HeapSnapshotStrings, type HeapSnapshotStringTable } from './heap-snapshot-strings.js';
 import {
     createSliceBuffer,
@@ -57,6 +59,32 @@ export type UniformHeapSnapshot = {
     sections: Record<string, unknown>; // the other sections, e.g. locations, samples, scopes, trace_tree
     pid: number | null;
     tid: number | null;
+    isolate: string | null; // the isolate of the snapshot's thread, as V8 events of a trace name it
+    targets: HeapSnapshotTarget[]; // the DevTools targets of the isolate, e.g. a frame or a worker
+};
+
+// A DevTools target of a snapshot's isolate
+export type HeapSnapshotTarget = {
+    id?: string;
+    type?: string;
+    name?: string;
+    url?: string;
+};
+
+// The encodings of heap snapshots of trace metadata: the JSON of a snapshot compressed by gzip, in base64 chunks
+// of one gzip stream
+export type HeapSnapshotEncoding = 'gzip+base64';
+
+// A heap snapshot of a trace's metadata, of the isolate its V8 events name, with the DevTools targets of the isolate:
+// the snapshot itself, as the encoding of traces decodes it while the trace is read (see app/encodings/chromium-trace.ts)
+// or a trace written so gives it; or the error of its decoding; or encoded, as a recorder writes it
+export type MetadataHeapSnapshot = {
+    isolate: string;
+    targets?: HeapSnapshotTarget[];
+    heapSnapshot?: V8HeapSnapshot;
+    decodeError?: string;
+    encoding?: HeapSnapshotEncoding;
+    chunks?: string[];
 };
 
 // The fields of a section in the meta
@@ -102,8 +130,82 @@ export function extractFromHeapSnapshot(data: V8HeapSnapshot): UniformHeapSnapsh
             : null,
         tid: typeof tid === 'number'
             ? tid
-            : null
+            : null,
+        isolate: null,
+        targets: []
     };
+}
+
+// The heap snapshots of a trace object, normalized: in the columns form beside its events, each of the thread its _pid
+// and _tid name (e.g. jsonxl with a TypedArray per field); and in its metadata, each of an isolate, given decoded.
+// A snapshot of the metadata still encoded wasn't decoded while the trace was read, and isn't decoded here
+export function extractTraceHeapSnapshots(data: unknown, diagnose: Diagnose) {
+    const { heapSnapshots, metadata } = data as { heapSnapshots?: unknown; metadata?: { heapSnapshots?: unknown } };
+    const columnsSnapshots = Array.isArray(heapSnapshots)
+        ? heapSnapshots
+        : [];
+    const metadataSnapshots: Partial<MetadataHeapSnapshot>[] = Array.isArray(metadata?.heapSnapshots)
+        ? metadata.heapSnapshots
+        : [];
+    const result: UniformHeapSnapshot[] = [];
+
+    for (const heapSnapshot of columnsSnapshots) {
+        if (isHeapSnapshot(heapSnapshot)) {
+            result.push(extractFromHeapSnapshot(heapSnapshot));
+        } else {
+            diagnose('warn', 'Ignored a heap snapshot of a trace, not in the columns form');
+        }
+    }
+
+    for (const entry of metadataSnapshots) {
+        const { isolate, heapSnapshot } = entry;
+
+        if (typeof isolate !== 'string') {
+            diagnose('warn', 'Ignored a heap snapshot of trace metadata of no isolate');
+        } else if (entry.decodeError !== undefined) {
+            diagnose('warn', 'Ignored a heap snapshot of trace metadata failed to decode', { isolate, error: entry.decodeError });
+        } else if (isHeapSnapshot(heapSnapshot)) {
+            result.push({
+                ...extractFromHeapSnapshot(heapSnapshot),
+                isolate,
+                targets: entry.targets ?? []
+            });
+        } else {
+            diagnose('warn', 'Ignored a heap snapshot of trace metadata not decoded', { isolate, encoding: entry.encoding });
+        }
+    }
+
+    return result;
+}
+
+// The chunks of an encoded snapshot, each whole: its base64 as a string or as the bytes of its text. They are decoded
+// one at a time into one gzip stream, and the snapshot is decoded from the stream as it's inflated, so neither
+// the compressed nor the JSON form of the snapshot is held whole
+export function decodeHeapSnapshotChunks(
+    chunks: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>,
+    encoding: HeapSnapshotEncoding
+): Promise<V8HeapSnapshot> {
+    if (encoding !== 'gzip+base64') {
+        return Promise.reject(new Error(`Unknown encoding of a heap snapshot: ${encoding}`));
+    }
+
+    const json = (getReadableStreamFromSource(chunks) as ReadableStream<Uint8Array | string>)
+        .pipeThrough(new TransformStream<Uint8Array | string, Uint8Array>({
+            transform(chunk, controller) {
+                controller.enqueue(bytesOfBase64(chunk));
+            }
+        }))
+        .pipeThrough(new DecompressionStream('gzip'));
+
+    return decode(getIterableFromStream(json as ReadableStream<Uint8Array>));
+}
+
+function bytesOfBase64(base64: Uint8Array | string) {
+    const text = typeof base64 === 'string'
+        ? base64
+        : textDecoder.decode(base64);
+
+    return (Uint8Array as unknown as { fromBase64(base64: string): Uint8Array }).fromBase64(text);
 }
 
 // Decoding of a stream of a heap snapshot (an encoding, see app/encodings.js)

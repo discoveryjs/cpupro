@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { getHeapSnapshot } from 'node:v8';
+import { gzipSync } from 'node:zlib';
 import { test } from 'vitest';
-import { decode, type HeapSnapshotTable, type V8HeapSnapshot } from './heap-snapshot.js';
+import { decode, decodeHeapSnapshotChunks, type HeapSnapshotTable, type V8HeapSnapshot } from './heap-snapshot.js';
 import { SLICE_SIZE } from './heap-snapshot.compute.js';
-import { heapSnapshotEdgeTypes, heapSnapshotNodeTypes } from '../../../test/fixtures/heap-snapshot.js';
+import { createHeapSnapshot, heapSnapshotEdgeTypes, heapSnapshotNodeTypes } from '../../../test/fixtures/heap-snapshot.js';
 
 type JsonSnapshot = Record<string, unknown> & {
     snapshot: V8HeapSnapshot['snapshot'];
@@ -246,4 +247,23 @@ test('an incomplete snapshot is rejected', async () => {
         decodeBytes(snapshotBytes({ ...currentLayout(), edges: [2, 4, 6] }), 16),
         /"edges" has 3 values/
     );
+});
+
+// Chunks of an encoded snapshot are whole base64 texts of parts of one gzip stream, given as strings or as the bytes
+// of their text; the snapshot is the one of the stream's JSON
+test('a heap snapshot decoded from base64 chunks of one gzip stream, as strings or bytes', async () => {
+    const snapshot = createHeapSnapshot([9, 1, 1, 0, 1, 0, 3, 2, 7, 16, 0, 0], [2, 2, 6], ['<dummy>', '', 'Foo']);
+    const compressed = gzipSync(JSON.stringify(snapshot));
+    const third = Math.ceil(compressed.length / 3);
+    const parts = [0, 1, 2].map(i => compressed.subarray(i * third, (i + 1) * third).toString('base64'));
+    async function* chunks() {
+        yield parts[0];
+        yield new TextEncoder().encode(parts[1]);
+        yield parts[2];
+    }
+
+    const decoded = await decodeHeapSnapshotChunks(chunks(), 'gzip+base64');
+
+    assert.deepEqual(Array.from(decoded.nodes.columns.id), [1, 7]);
+    assert.equal(decoded.strings.get(decoded.nodes.columns.name[1] as number), 'Foo');
 });

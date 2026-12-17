@@ -100,27 +100,6 @@ function processProfiles(
     return result;
 }
 
-// Heap snapshots beside the trace events of a trace object, in the columns form (e.g. jsonxl with a TypedArray per
-// field), each of the thread its _pid and _tid name
-function extractHeapSnapshots(data: unknown, diagnose: Diagnose) {
-    const { heapSnapshots } = data as { heapSnapshots?: unknown };
-    const result: UniformHeapSnapshot[] = [];
-
-    if (!Array.isArray(heapSnapshots)) {
-        return result;
-    }
-
-    for (const heapSnapshot of heapSnapshots) {
-        if (isHeapSnapshot(heapSnapshot)) {
-            result.push(extractFromHeapSnapshot(heapSnapshot));
-        } else {
-            diagnose('warn', 'Ignored a heap snapshot of a trace, not in the columns form');
-        }
-    }
-
-    return result;
-}
-
 export function extractAndValidate(
     data: unknown,
     rejectData: (reason: string, view?: unknown) => void,
@@ -149,7 +128,6 @@ export function extractAndValidate(
             diagnose.withScope('chromium-performance-profile')
         );
         session.profiles = processProfiles(session.profiles, extensions, rejectData, diagnose);
-        session.heapSnapshots = extractHeapSnapshots(data, diagnose);
         result = createProfilingDataset([session]);
     } else if (Array.isArray(data)) {
         const profiles = data.map(entry =>

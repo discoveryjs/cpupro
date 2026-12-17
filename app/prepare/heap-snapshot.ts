@@ -1,5 +1,5 @@
 import type { HeapSnapshotStringTable } from './formats/heap-snapshot-strings.js';
-import type { HeapSnapshotTable, UniformHeapSnapshot, V8HeapSnapshot } from './formats/heap-snapshot.js';
+import type { HeapSnapshotTable, HeapSnapshotTarget, UniformHeapSnapshot, V8HeapSnapshot } from './formats/heap-snapshot.js';
 import type { CpuProScript, CpuProThread } from './types.js';
 import type { Dictionary } from './dictionary.js';
 import type { WorkHandler } from './misc/work.js';
@@ -81,6 +81,8 @@ export class HeapSnapshot {
     }
 
     thread: CpuProThread;
+    isolate: string | null;
+    targets: HeapSnapshotTarget[];
     snapshot: V8HeapSnapshot['snapshot'];
     nodes: HeapSnapshotTable;
     edges: HeapSnapshotTable;
@@ -124,7 +126,7 @@ export class HeapSnapshot {
         dictionary: Dictionary,
         threadScripts: ProfileScriptsMap | null
     ) {
-        const { snapshot, nodes, edges, strings, sections } = data;
+        const { snapshot, nodes, edges, strings, sections, isolate, targets } = data;
         const { classes, nodeClasses } = classifyNodes(snapshot, nodes, strings);
         const nodeTypes = summarizeNodeTypes(snapshot, classes);
         let selfSize = 0;
@@ -134,6 +136,8 @@ export class HeapSnapshot {
         }
 
         this.thread = thread;
+        this.isolate = isolate;
+        this.targets = targets;
         this.snapshot = snapshot;
         this.nodes = nodes;
         this.edges = edges;

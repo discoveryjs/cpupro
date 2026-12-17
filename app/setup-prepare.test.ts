@@ -525,6 +525,62 @@ test('a heap snapshot beside a trace takes the thread and the scripts of its pro
     assert.deepEqual(holderNames(subjectHolderEntries(located, { kind: 'module', entry: work.module })), [['Foo', 2, 56]]);
 });
 
+// A heap snapshot of a trace's metadata, decoded while the trace is read, of the isolate of its thread
+async function metadataHeapSnapshot(text: string, isolate: string) {
+    return {
+        isolate,
+        targets: [{ type: 'worker', url: isolate + '.js' }],
+        heapSnapshot: await decodeHeapSnapshot(bytesOf(text))
+    };
+}
+
+// Heap snapshots in a trace's metadata, each of the isolate of its thread, are given decoded: a snapshot takes
+// the thread of its isolate whatever their order; a snapshot that failed to decode, or still encoded, is ignored
+// with a diagnostic
+test('heap snapshots of trace metadata take the threads of their isolates', async () => {
+    const profileEvents = (tid: number, isolate: string) => {
+        const base = { pid: 1, tid, ts: 100, ph: 'P', cat: 'profile', id: isolate };
+
+        return [
+            { ...base, name: 'Profile', args: { data: { startTime: 100, isolate } } },
+            {
+                ...base,
+                name: 'ProfileChunk',
+                args: { data: { endTime: 140, cpuProfile: { nodes: cpuNodes, samples: [2, 2, 2] }, timeDeltas: [10, 10, 10] } }
+            }
+        ];
+    };
+    const data = await prepareData({
+        traceEvents: [...profileEvents(2, 'main'), ...profileEvents(3, 'worker')],
+        metadata: {
+            heapSnapshots: [
+                await metadataHeapSnapshot(heapSnapshotText, 'worker'),
+                await metadataHeapSnapshot(locatedHeapSnapshotText, 'main'),
+                { isolate: 'main', decodeError: 'Error: incorrect header check' },
+                { isolate: 'main', encoding: 'gzip+base64', chunks: ['H4sI'] }
+            ]
+        }
+    });
+    const threadOf = (isolate: string) => data.profiles.find(profile => profile.thread.isolate === isolate)!.thread;
+    const [worker, main] = data.heapSnapshots;
+    const ignored = data.diagnostics
+        .filter(diagnostic => diagnostic.message.startsWith('Ignored a heap snapshot of trace metadata'))
+        .map(diagnostic => diagnostic.details);
+
+    assert.equal(data.heapSnapshots.length, 2);
+    assert.equal(worker.thread, threadOf('worker'));
+    assert.equal(main.thread, threadOf('main'));
+    assert.deepEqual([worker.isolate, worker.targets], ['worker', [{ type: 'worker', url: 'worker.js' }]]);
+    assert.deepEqual(
+        [worker.nodes.length, main.nodes.length],
+        [JSON.parse(heapSnapshotText).snapshot.node_count, JSON.parse(locatedHeapSnapshotText).snapshot.node_count]
+    );
+    assert.deepEqual(ignored, [
+        { isolate: 'main', error: 'Error: incorrect header check' },
+        { isolate: 'main', encoding: 'gzip+base64' }
+    ]);
+});
+
 // An inline script starts at line 3, column 4 of its document: the profile and the snapshot give Foo's position
 // in the document, 3:6, while the call frame and the holder take it in the script, 0:2, so the call frame holds Foo
 test('a heap snapshot beside a trace takes the positions of holders in the scripts of the profile', async () => {
