@@ -1,6 +1,7 @@
 import type { Range } from '../../app/prepare/computations/coordinates.js';
 import type { ProfileLine, ProfileLineBreakdown } from '../../app/prepare/lines/types.js';
-import type { ProfileFixtureOptions } from './profile.js';
+import { createLineMapping } from '../../app/prepare/computations/line-mapping.js';
+import { createLineFixture, type ProfileFixtureOptions } from './profile.js';
 import { createRootScope, deriveScope } from '../../app/jora/scope.js';
 
 // Allocation attributes of `createProfileFixture()`, whose allocation events weigh 16, 32, 48 and 64 bytes:
@@ -36,4 +37,30 @@ export function scopeContext(breakdown: ProfileLineBreakdown, viewport: Range | 
     return {
         scope: deriveScope(emptyScope, { breakdown, viewport })
     };
+}
+
+// Events at 125–150 by default (values 10, 10, 5 of sample IDs 0, 1, 0), scoped to the viewport 100–200
+export async function createContext(
+    options: Parameters<typeof createLineFixture>[0] = {},
+    viewport: Range | null = { start: 100, end: 200 }
+) {
+    const { breakdown } = await createLineFixture({ origin: 125, ...options });
+
+    return scopeContext(breakdown, viewport);
+}
+
+export async function createMappedSource(
+    axis: ProfileLine,
+    values = new Uint32Array([3, 4, 5]),
+    mapping = new Uint32Array([0, 1, 2]),
+    samples = Uint32Array.from(values, (_, i) => i)
+) {
+    const { line: source, breakdown } = await createLineFixture({ type: 'memline', values, samples });
+    const axisEvents = Uint32Array.from({ length: axis.values.length }, (_, i) => i);
+    const { memlineToTimeline, timelineToMemline } = createLineMapping(source, mapping, axis, axisEvents);
+
+    source.mappings[axis.type] = memlineToTimeline;
+    axis.mappings[source.type] = timelineToMemline;
+
+    return { source, viewport: breakdown.populationViewport };
 }

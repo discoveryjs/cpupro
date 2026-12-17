@@ -1,4 +1,5 @@
 import { typeColor, typeColorComponents, typeOrder, vmFunctionStateTierHotness } from '../prepare/const.js';
+import { methods as allocationsMethods } from './allocations.js';
 import { methods as binMethods } from './bin.js';
 import { methods as callTreeMethods, makeDictMask, makeSamplesMask } from './call-tree.js';
 import { methods as disassembleMethods } from './disassemble.js';
@@ -81,6 +82,7 @@ function ownerRuns(owners, mask) {
 }
 
 export const methods = {
+    ...allocationsMethods,
     ...binMethods,
     ...callTreeMethods,
     ...disassembleMethods,

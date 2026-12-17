@@ -4,6 +4,7 @@ import { SourceMapGenerator } from 'source-map-js';
 import { Dictionary } from '../dictionary.js';
 import { createProfile } from '../profile.mjs';
 import { noopWorkHandler } from '../misc/work.js';
+import { methods as allocationsMethods } from '../../jora/allocations.js';
 import { methods } from '../../jora/bin.js';
 import { lineWindow } from '../../jora/viewport.js';
 import { BinRecords, EventSignatures, createEventClasses } from './event-signatures.js';
@@ -133,7 +134,7 @@ test('attribute rows give totals over the whole line, regardless of viewport and
     (line.filters.get('allocationSpace') as SetAttributeFilter).setSelection('include', ['old_space']);
 
     for (const { name, keys: values, entries, dict } of line.attributes) {
-        const rows = methods.allocationAttributeRows.call({ context }, name);
+        const rows = allocationsMethods.allocationAttributeRows.call({ context }, name);
         const expected = new Float64Array(dict.length);
 
         for (let i = 0; i < values.length; i++) {
