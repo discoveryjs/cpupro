@@ -1,4 +1,4 @@
-import { heapHolderLocation, heapObjectLink } from './default-page/heap-snapshot.js';
+import { allocationSiteContent, heapHolderLocation, heapObjectLink } from './default-page/heap-snapshot.js';
 
 // The objects a reference is from or to, by a reference record's field
 const referenceCols = field => [
@@ -35,6 +35,23 @@ const pageContent = [
             { title: 'Retained size', content: 'text:snapshot.retainedSizes[index].bytes()' },
             { title: 'References', value: '=edges.size()' },
             { title: 'Retainers', value: '=retainers.size()' }
+        ]
+    },
+    {
+        view: 'block',
+        when: 'allocations',
+        content: [
+            'h2:"Allocation"',
+            'md:"The allocation of the object a capture recorded; a string normalized from others takes their allocations. Its size may exceed the self size by an allocation memento and by the slack trimmed off the object."',
+            {
+                view: 'table',
+                data: 'allocations',
+                cols: [
+                    { header: 'Allocation site', content: { view: 'context', data: 'location', content: allocationSiteContent } },
+                    { header: 'Allocation ID', align: 'right', content: 'text:id' },
+                    { header: 'Size', align: 'right', content: 'text:size.bytes()' }
+                ]
+            }
         ]
     },
     'h2:"References"',

@@ -1,5 +1,7 @@
 import type { HeapSnapshotColumn } from './formats/heap-snapshot.js';
+import type { HeapSnapshot } from './heap-snapshot.js';
 import type { ProfileMemline } from './lines/types.js';
+import type { CpuProLocation } from './types.js';
 import { countingSort, createUint32Progression } from './misc/utils.js';
 
 // The links of a heap snapshot's objects to their allocations: the allocations a capture of the snapshot's thread
@@ -10,6 +12,21 @@ export type HeapSnapshotAllocations = {
     memline: ProfileMemline;
     nodes: Uint32Array; // per link: its node, ascending
     allocations: Uint32Array; // per link: the index of its allocation in the memline
+};
+
+// The objects of a class by the sites of their allocations, the most of their self size first; an object of several
+// allocations is counted at the site of its first. The objects of no link make the rest of the class
+export type HeapSnapshotAllocationSites = {
+    sites: HeapSnapshotAllocationSite[];
+    linked: { count: number; selfSize: number };
+    rest: { count: number; selfSize: number };
+};
+export type HeapSnapshotAllocationSite = {
+    location: CpuProLocation | null;
+    count: number; // objects
+    selfSize: number;
+    allocations: number;
+    size: number; // the sizes of the allocations
 };
 
 const NO_ALLOCATION = 0xffffffff;
@@ -165,4 +182,73 @@ export function lowerBound(values: ArrayLike<number>, value: number) {
     }
 
     return low;
+}
+
+
+// The locations of allocations by the location breakdown of their memline; allocations of a memline of no location
+// breakdown are of unknown locations
+export function allocationLocations(memline: ProfileMemline): (allocation: number) => CpuProLocation | null {
+    const breakdown = memline.breakdowns.find(breakdown => breakdown.kind === 'location');
+    const locations = breakdown?.locations;
+
+    if (breakdown === undefined || !locations) {
+        return () => null;
+    }
+
+    const { tree, sampleToNode } = locations;
+    const { samples } = breakdown.population;
+
+    return allocation => tree.dictionary[tree.nodes[sampleToNode[samples[allocation]]]];
+}
+
+export function classAllocationSites(snapshot: HeapSnapshot, nodeClass: number): HeapSnapshotAllocationSites {
+    const { nodeClasses } = snapshot;
+    const objectsOfClass = snapshot.classes[nodeClass];
+    const selfSizes = snapshot.nodes.columns.self_size;
+    const sites = new Map<CpuProLocation | null, HeapSnapshotAllocationSite>();
+    const linked = { count: 0, selfSize: 0 };
+
+    if (snapshot.allocations !== null) {
+        const { memline, nodes, allocations } = snapshot.allocations;
+        const locationOf = allocationLocations(memline);
+
+        for (let link = 0; link < nodes.length; link++) {
+            const node = nodes[link];
+
+            if (nodeClasses[node] !== nodeClass) {
+                continue;
+            }
+
+            const allocation = allocations[link];
+            const location = locationOf(allocation);
+            const selfSize = selfSizes[node];
+            const firstLink = link === 0 || nodes[link - 1] !== node;
+            let site = sites.get(location);
+
+            if (site === undefined) {
+                site = { location, count: 0, selfSize: 0, allocations: 0, size: 0 };
+                sites.set(location, site);
+            }
+
+            site.allocations++;
+            site.size += memline.values[allocation];
+
+            // an object of several allocations is counted at its first
+            if (firstLink) {
+                site.count++;
+                site.selfSize += selfSize;
+                linked.count++;
+                linked.selfSize += selfSize;
+            }
+        }
+    }
+
+    return {
+        sites: [...sites.values()].sort((a, b) => b.selfSize - a.selfSize),
+        linked,
+        rest: {
+            count: objectsOfClass.count - linked.count,
+            selfSize: objectsOfClass.selfSize - linked.selfSize
+        }
+    };
 }

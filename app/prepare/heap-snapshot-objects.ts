@@ -1,9 +1,10 @@
 import type { HeapSnapshotTable } from './formats/heap-snapshot.js';
 import type { HeapSnapshotHolder } from './heap-snapshot-holders.js';
 import type { ProfileMemline } from './lines/types.js';
+import type { CpuProLocation } from './types.js';
 import { edgeTypeNames, nodeTypeNames, type HeapSnapshot, type HeapSnapshotClass } from './heap-snapshot.js';
 import { edgeOwner } from './heap-snapshot-graph.js';
-import { lowerBound } from './heap-snapshot-allocations.js';
+import { allocationLocations, lowerBound } from './heap-snapshot-allocations.js';
 
 // A reference of a snapshot's object: its type, its name (a property name, or an index of an element or a hidden
 // edge) and the indices of the nodes it is from and to
@@ -33,13 +34,15 @@ export type HeapSnapshotObject = {
     readonly allocations: HeapSnapshotObjectAllocation[];
 };
 
-// An allocation of an object, an event of the memline of its thread's capture: its index and ID, and its size,
-// which may exceed the object's self size by an allocation memento and by the slack trimmed off the object
+// An allocation of an object, an event of the memline of its thread's capture: its index and ID, its size, which
+// may exceed the object's self size by an allocation memento and by the slack trimmed off the object, and taken
+// when read, its location
 export type HeapSnapshotObjectAllocation = {
     memline: ProfileMemline;
     index: number;
     id: number;
     size: number;
+    readonly location: CpuProLocation | null;
 };
 
 // The objects of a snapshot by the indices of their nodes
@@ -147,6 +150,7 @@ function objectAllocations(snapshot: HeapSnapshot, index: number) {
 
     const { memline, nodes, allocations } = snapshot.allocations;
     const { firstAllocationId } = memline;
+    const locationOf = allocationLocations(memline);
     let link = lowerBound(nodes, index);
 
     // the links of a node are side by side, nodes ascend
@@ -161,7 +165,10 @@ function objectAllocations(snapshot: HeapSnapshot, index: number) {
             memline,
             index: allocation,
             id,
-            size: memline.values[allocation]
+            size: memline.values[allocation],
+            get location() {
+                return locationOf(allocation);
+            }
         });
         link++;
     }

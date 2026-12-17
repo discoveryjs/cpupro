@@ -7,6 +7,7 @@ import { subscribeSelectionSync } from './selection-sync.js';
 import { evaluateModule } from '../test/helpers/evaluate-module.js';
 import { decode as decodeHeapSnapshot } from './prepare/formats/heap-snapshot.js';
 import { subjectHolderEntries } from './prepare/heap-snapshot-holders.js';
+import { classAllocationSites } from './prepare/heap-snapshot-allocations.js';
 
 type Data = Awaited<ReturnType<typeof prepare>>;
 type Profile = Data['profiles'][number];
@@ -582,7 +583,8 @@ test('heap snapshots of trace metadata take the threads of their isolates', asyn
 });
 
 // Allocations of a capture alive in a heap snapshot of its isolate are paired with the IDs of their objects: the string
-// of ID 5 links allocation 2, the root of ID 1 links none
+// of ID 5 links allocation 2, the root of ID 1 links none; the string class is all of the site of allocation 2, of no
+// location without the locations of allocations
 test('objects of a heap snapshot of trace metadata link their allocations', async () => {
     const base = { pid: 1, tid: 2, ph: 'P', cat: 'profile', id: 'capture' };
     const data = await prepareData({
@@ -607,9 +609,16 @@ test('objects of a heap snapshot of trace metadata link their allocations', asyn
     const allocationsOf = (index: number) =>
         heapSnapshot.objects[index].allocations.map(({ index, id, size }) => ({ index, id, size }));
 
+    const stringClass = heapSnapshot.classes.find(nodeClass => nodeClass.name === '(string)')!;
+
     assert.equal(heapSnapshot.allocations!.memline, data.profiles[0].lines.find(line => line.type === 'memline'));
     assert.deepEqual(allocationsOf(2), [{ index: 1, id: 2, size: 40 }]);
     assert.deepEqual(allocationsOf(0), []);
+    assert.deepEqual(classAllocationSites(heapSnapshot, stringClass.index), {
+        sites: [{ location: null, count: 1, selfSize: 24, allocations: 1, size: 40 }],
+        linked: { count: 1, selfSize: 24 },
+        rest: { count: 0, selfSize: 0 }
+    });
 });
 
 // An inline script starts at line 3, column 4 of its document: the profile and the snapshot give Foo's position

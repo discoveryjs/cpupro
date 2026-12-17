@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import jora from 'jora';
 import prepare from '../setup-prepare.mjs';
-import { heapHolderLocation, heapObjectLink } from './default-page/heap-snapshot.js';
+import { allocationSiteContent, heapHolderLocation, heapObjectLink } from './default-page/heap-snapshot.js';
 import { evaluateModule } from '../../test/helpers/evaluate-module.js';
 import { createHeapSnapshot, decodeHeapSnapshot } from '../../test/fixtures/heap-snapshot.js';
 
 let page: { data: string };
 
 evaluateModule(new URL('./heap-object.js', import.meta.url), {
+    allocationSiteContent,
     heapHolderLocation,
     heapObjectLink,
     discovery: {

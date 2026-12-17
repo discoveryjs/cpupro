@@ -53,6 +53,35 @@ const classRetainingPaths = {
     ]
 };
 
+// input: a location of an allocation, or null for an unknown one
+export const allocationSiteContent = [
+    { view: 'text', when: 'no $', data: '"(unknown)"' },
+    { view: 'call-frame-badge', when: '$', data: 'callFrame' },
+    { view: 'text', when: '$ and line >= 0', data: '`:${line + 1}:${column + 1}`' },
+    { view: 'link', when: '$', href: '=marker("call-frame-position").href', text: 'location →' }
+];
+
+// The sites of the allocations of the objects of a class, the objects of no allocation make the rest
+const classAllocationSites = {
+    view: 'context',
+    data: '#.heapSnapshot.heapSnapshotAllocationSites(index)',
+    content: [
+        'md:"Sites of the allocations a capture paired with the objects of the class. The rest of the objects were allocated before the capture or out of its sight."',
+        {
+            view: 'table',
+            data: 'sites',
+            limit: 15,
+            cols: [
+                { header: 'Allocation site', content: { view: 'context', data: 'location', content: allocationSiteContent } },
+                { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
+                { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' },
+                { header: 'Allocated', align: 'right', sorting: 'size desc', content: 'text:size.bytes()' }
+            ]
+        },
+        'text:`The rest: ${rest.count} objects, ${rest.selfSize.bytes()}`'
+    ]
+};
+
 // The location of a function in its module, the root or the unknown holder has none
 export const heapHolderLocation = [
     { view: 'module-badge', when: 'line >= 0', data: 'module' },
@@ -315,7 +344,14 @@ export const heapSnapshotSummary = {
                     { header: 'Class', content: 'text:name', details: classObjects },
                     { header: 'Type', content: 'text:type' },
                     { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
-                    { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' },
+                    {
+                        header: 'Self size',
+                        align: 'right',
+                        sorting: 'selfSize desc',
+                        content: 'text:selfSize.bytes()',
+                        details: classAllocationSites,
+                        detailsWhen: '#.heapSnapshot.allocations'
+                    },
                     {
                         header: 'Retained size',
                         align: 'right',
