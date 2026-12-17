@@ -26,6 +26,8 @@ export function createRecordsBuffer(partSize: number, classCount: number, classI
         recordClasses: [Uint32Array, partSize],
         recordCounts: [Uint32Array, partSize], // per record: number of events with a nonzero value
         runs: [Uint32Array, 1],                // number of runs of one sample in the part
+        runEvents: [Uint32Array, partSize],    // per run of a part grouped within runs: its first event
+        runRecords: [Uint32Array, partSize],   // per run of a part grouped within runs: its first record
         nonzero: [Uint32Array, 1]              // number of events of the part with a nonzero value
     });
 
@@ -111,7 +113,9 @@ const recordsJavaScriptApi = {
             values,
             classRecords,
             recordWeights,
-            recordCounts
+            recordCounts,
+            runEvents,
+            runRecords
         } = buffer;
         let runFirstRecord = firstRecord;
         let previousSample = -1;
@@ -127,6 +131,8 @@ const recordsJavaScriptApi = {
             if (sample !== previousSample) {
                 runFirstRecord = firstRecord + count;
                 previousSample = sample;
+                runEvents[runs] = i;
+                runRecords[runs] = count;
                 runs++;
             }
 
@@ -202,7 +208,9 @@ function bindRecordsWasm(wasm: WasmExports<'groupPairs' | 'groupRuns'>): Records
                 buffer.recordCounts.byteOffset,
                 firstRecord,
                 buffer.runs.byteOffset,
-                buffer.nonzero.byteOffset
+                buffer.nonzero.byteOffset,
+                buffer.runEvents.byteOffset,
+                buffer.runRecords.byteOffset
             );
         }
     };

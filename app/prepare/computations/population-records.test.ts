@@ -269,6 +269,61 @@ test('splits a bin of more than 65,536 events into parts of at most 65,536 event
     ]);
 });
 
+// Runs of 300 events of one sample, every 7th event of value 1 and the others of 0, all but the last event in the first
+// bin of the grid: it splits into parts of 65,536 events. The first part, grouped by pairs, stays whole; the next ones,
+// grouped within runs after a part of long runs, split at the starts of runs at least 512 events apart
+test('parts grouped within runs split at the starts of runs, each with the records and counts of its events', () => {
+    const eventCount = 140_000;
+    const samples = Uint32Array.from({ length: eventCount }, (_, i) => Math.floor(i / 300));
+    const values = Uint32Array.from({ length: eventCount }, (_, i) => i % 7 === 0 ? 1 : 0);
+
+    values[eventCount - 1] = 50_000_000;
+
+    const population = new Population(samples, values);
+    const records = createRecords(population);
+    const { partEvents, partCounts } = records;
+    const rows = recordsOf(records);
+
+    assert.equal(partEvents[1], 65_536);
+    assert.ok(records.partCount > 100);
+
+    for (let part = 0; part < records.partCount; part++) {
+        const start = partEvents[part];
+        const end = partEvents[part + 1];
+        const sums = new Map<number, [weight: number, count: number]>();
+        let count = 0;
+
+        for (let i = start; i < end; i++) {
+            const sum = sums.get(samples[i]) ?? [0, 0];
+
+            sum[0] += values[i];
+            sum[1] += values[i] !== 0 ? 1 : 0;
+            sums.set(samples[i], sum);
+            count += values[i] !== 0 ? 1 : 0;
+        }
+
+        // Parts after the first one of the grid start runs, and the ones before the last in a grid part are long
+        if (part > 1 && start !== 131_072 && start !== eventCount - 1) {
+            assert.equal(start % 300, 0, `part ${part} starts a run`);
+        }
+
+        assert.equal(partCounts[part], count, `count of part ${part}`);
+        assert.deepEqual(
+            rows.filter(row => row[0] === part).map(row => [row[1], row[3], row[4]]),
+            [...sums].map(([sample, [weight, sampleCount]]) => [sample, weight, sampleCount]),
+            `records of part ${part}`
+        );
+    }
+
+    for (let part = 2; part < records.partCount - 1; part++) {
+        const nextGridPart = partEvents[part + 1] === 131_072 || partEvents[part + 1] === eventCount - 1;
+
+        if (!nextGridPart) {
+            assert.ok(partEvents[part + 1] - partEvents[part] >= 512, `part ${part} has 512 events at least`);
+        }
+    }
+});
+
 // Every event is a sample of its own, so every event is a record and records of 1.1M events fill more than a block
 // of records (records.blockSize); ranges and a sample filter cross the end of the first block
 test('metrics from records equal event aggregation across blocks of records', () => {

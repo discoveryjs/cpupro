@@ -8,6 +8,8 @@ const GRID_BIN_COUNT = 2000;
 const MAX_PART_EVENTS = 1 << 16;
 // A part whose runs of one sample average this many events leads the next part to group by class within runs
 const MIN_SAMPLE_RUN = 32;
+// A part grouped within runs is split at the starts of runs into parts of at least this many events
+const MIN_RUN_PART_EVENTS = 512;
 // Records of parts are kept in blocks of this many records, since their count is known only after grouping
 const BLOCK_RECORDS = 1 << 20;
 
@@ -44,11 +46,10 @@ export class PopulationRecords {
         cumulativeEnd: number,
         readonly classes: EventClasses
     ) {
-        const partEvents = splitParts(cumulative, cumulativeEnd);
         // Events are keyed by their classes while populations group them
-        const records = groupParts(samples, values, classes.keys, classes.events.length, partEvents);
+        const records = groupParts(samples, values, classes.keys, classes.events.length, splitParts(cumulative, cumulativeEnd));
 
-        this.partEvents = partEvents;
+        this.partEvents = records.partEvents;
         this.partRecords = records.partRecords;
         this.partCounts = records.partCounts;
         this.blocks = records.blocks;
@@ -266,7 +267,7 @@ function groupParts(
     partEvents: Uint32Array
 ) {
     const partCount = partEvents.length - 1;
-    const records = new RecordsBuilder(samples.length, partCount);
+    const records = new RecordsBuilder(samples.length);
     let maxPartEvents = 0;
 
     for (let i = 0; i < partCount; i++) {
@@ -279,7 +280,9 @@ function groupParts(
 
     // PERF: Allocations of a CPU sample come in runs of one sample, where a dense table finds a record by class
     // without hashing. A part takes the lookup that fits the runs of the part before it, counted while grouping.
-    // Events of a part are staged into the buffer and its records are copied out to their block
+    // Events of a part are staged into the buffer and its records are copied out to their block. Records grouped
+    // within runs are in the order of runs, so such a part is split at the starts of runs without another grouping,
+    // and its parts hold few events at little cost: no record is repeated, as samples don't recur across runs
     for (let i = 0; i < partCount; i++) {
         const start = partEvents[i];
         const end = partEvents[i + 1];
@@ -293,30 +296,33 @@ function groupParts(
             ? api.groupRuns(buffer, end - start, firstRecord)
             : api.groupPairs(buffer, end - start, firstRecord);
 
-        records.endPart(buffer, recordCount);
+        if (byRuns) {
+            records.endRunParts(buffer, start, recordCount);
+        } else {
+            records.endPart(buffer, start, recordCount);
+        }
+
         byRuns = end - start >= MIN_SAMPLE_RUN * buffer.runs[0];
     }
 
-    return records.finish();
+    return records.finish(samples.length);
 }
 
 // Records of parts in the order of parts. A part has at most as many records as events, so its records go to the rest
 // of the current block, or start the next one: the count of records needs no bound in advance
 class RecordsBuilder {
     count = 0; // number of the next record
-    parts = 0;
     readonly blocks: RecordsBlock[] = [];
     readonly blockSize: number;
-    readonly partRecords: Uint32Array;
-    readonly partCounts: Uint32Array;
+    readonly partEvents: number[] = [];
+    readonly partRecords: number[] = [];
+    readonly partCounts: number[] = [];
     #block: RecordsBlock | null = null;
     #blockCount = 0;
 
-    constructor(eventCount: number, partCount: number) {
+    constructor(eventCount: number) {
         // PERF: Blocks are bounded by the population's size, so small ones allocate little
         this.blockSize = Math.max(1, Math.min(eventCount, BLOCK_RECORDS));
-        this.partRecords = new Uint32Array(partCount + 1);
-        this.partCounts = new Uint32Array(partCount);
     }
 
     // Starts the records of a part of a number of events; returns the number of its first record
@@ -345,13 +351,53 @@ class RecordsBuilder {
             this.count = this.blocks.length * this.blockSize;
         }
 
-        this.partRecords[this.parts] = this.count;
-
         return this.count;
     }
 
-    // Ends the current part with its records grouped in a buffer, copied to the rest of the block
-    endPart(buffer: RecordsBuffer, recordCount: number) {
+    // Ends the current part, of the events from a start, with its records grouped in a buffer
+    endPart(buffer: RecordsBuffer, start: number, recordCount: number) {
+        this.partEvents.push(start);
+        this.partRecords.push(this.count);
+        this.partCounts.push(buffer.nonzero[0]);
+        this.#copyRecords(buffer, recordCount);
+    }
+
+    // Ends the current part, of the events from a start, grouped within runs: parts start at the starts of runs at
+    // least MIN_RUN_PART_EVENTS apart, which the grouping gives with their first records
+    endRunParts(buffer: RecordsBuffer, start: number, recordCount: number) {
+        const { runEvents, runRecords, recordCounts } = buffer;
+        const runCount = buffer.runs[0];
+        let partStart = 0;
+        let partRecord = 0;
+
+        for (let run = 1; run <= runCount; run++) {
+            const isEnd = run === runCount;
+
+            if (isEnd || runEvents[run] - partStart >= MIN_RUN_PART_EVENTS) {
+                const partEnd = isEnd
+                    ? recordCount
+                    : runRecords[run];
+                let count = 0;
+
+                for (let record = partRecord; record < partEnd; record++) {
+                    count += recordCounts[record];
+                }
+
+                this.partEvents.push(start + partStart);
+                this.partRecords.push(this.count + partRecord);
+                this.partCounts.push(count);
+
+                if (!isEnd) {
+                    partStart = runEvents[run];
+                    partRecord = partEnd;
+                }
+            }
+        }
+
+        this.#copyRecords(buffer, recordCount);
+    }
+
+    #copyRecords(buffer: RecordsBuffer, recordCount: number) {
         const block = this.#block!;
         const offset = this.#blockCount;
 
@@ -361,11 +407,9 @@ class RecordsBuilder {
         block.counts.set(buffer.recordCounts.subarray(0, recordCount), offset);
         this.#blockCount += recordCount;
         this.count += recordCount;
-        this.partCounts[this.parts] = buffer.nonzero[0];
-        this.parts++;
     }
 
-    finish() {
+    finish(eventCount: number) {
         const block = this.#block;
         const count = this.#blockCount;
 
@@ -379,11 +423,10 @@ class RecordsBuilder {
             });
         }
 
-        this.partRecords[this.partCounts.length] = this.count;
-
         return {
-            partRecords: this.partRecords,
-            partCounts: this.partCounts,
+            partEvents: Uint32Array.from([...this.partEvents, eventCount]),
+            partRecords: Uint32Array.from([...this.partRecords, this.count]),
+            partCounts: Uint32Array.from(this.partCounts),
             blocks: this.blocks,
             blockSize: this.blockSize
         };

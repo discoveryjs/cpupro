@@ -258,11 +258,14 @@
   (param $firstRecord i32)
   (param $runs i32)
   (param $nonzero i32)
+  (param $runEvents i32)
+  (param $runRecords i32)
   (result i32)
   (local $samplesAddr i32) ;; Addresses of the event in samples, classes and values.
   (local $classesAddr i32)
   (local $valuesAddr i32)
   (local $samplesEnd i32)
+  (local $runAddr i32) ;; Offset of the next run in runEvents and runRecords.
   (local $samplesOfRecords i32) ;; Starts of the vectors of records moved back by firstRecord elements.
   (local $classesOfRecords i32)
   (local $weightsOfRecords i32)
@@ -314,10 +317,20 @@
 
       ;; if ($sample !== $previousSample) a run starts:
       ;; $runFirstRecord = $nextRecord, $previousSample = $sample, $runCount++
+      ;; runEvents[run] = i, runRecords[run] = $nextRecord - $firstRecord
       (if (i32.ne (local.get $sample) (local.get $previousSample))
         (then
           (local.set $runFirstRecord (local.get $nextRecord))
           (local.set $previousSample (local.get $sample))
+          (local.set $runAddr (i32.shl (local.get $runCount) (i32.const 2)))
+          (i32.store
+            (i32.add (local.get $runEvents) (local.get $runAddr))
+            (i32.shr_u (i32.sub (local.get $samplesAddr) (local.get $samples)) (i32.const 2))
+          )
+          (i32.store
+            (i32.add (local.get $runRecords) (local.get $runAddr))
+            (i32.sub (local.get $nextRecord) (local.get $firstRecord))
+          )
           (local.set $runCount (i32.add (local.get $runCount) (i32.const 1)))
         )
       )
