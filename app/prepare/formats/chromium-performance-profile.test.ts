@@ -1047,8 +1047,10 @@ test.each([
         gcIds: [{ 5: [10, 12] }],
         gc: [5, 5, 0],
         diagnostics: [[
-            'Allocation ids are not consecutive, GC mapping will be slower',
+            'Allocation ids are not consecutive',
             {
+                pid: 1,
+                tid: 2,
                 index: 1,
                 id: 10,
                 nextId: 12,
@@ -1182,6 +1184,22 @@ test.each([
     ]));
 
     assert.equal(session.profiles[0]._cpuproAllocationIdsOrder, row.order);
+});
+
+// A chunk lost from a recording leaves a gap in allocation IDs, told without GC lists to map
+test('tracing tells the first gap of allocation ids', () => {
+    const { diagnostics, diagnose } = createDiagnosticsCollector();
+
+    extractFromChromiumPerformanceProfile(captureEvents([
+        { allocationSamples: { ids: [1, 2, 3] } },
+        { allocationSamples: { ids: [7, 8] } },
+        { allocationSamples: { ids: [10] } }
+    ]), diagnose);
+
+    assert.deepEqual(diagnosticEntries(diagnostics), [[
+        'Allocation ids are not consecutive',
+        { pid: 1, tid: 2, index: 3, id: 3, nextId: 7, nextIndex: -1, length: 6, lastId: 10 }
+    ]]);
 });
 
 test('tracing preserves signed CPU time deltas across chunks, repeated extraction and preparation', async () => {

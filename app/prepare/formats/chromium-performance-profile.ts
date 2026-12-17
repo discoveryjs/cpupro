@@ -826,11 +826,17 @@ export function extractFromChromiumPerformanceProfile(
 
         if (allocationVectors !== null) {
             const { ids } = allocationVectors;
-            const idsOrder = ids ? getNumericArrayOrder(ids) : undefined;
+            const { order: idsOrder, gapIndex } = ids
+                ? getNumericArrayOrder(ids)
+                : { order: undefined, gapIndex: -1 };
 
             if (idsOrder === 'unordered') {
                 diagnose('warn', 'Ignoring allocation data with unsorted IDs', { pid, tid });
             } else {
+                if (gapIndex !== -1) {
+                    diagnoseAllocationIdGap(diagnose, ids!, gapIndex, pid, tid);
+                }
+
                 profile._cpuproAllocationIds = ids;
                 profile._cpuproAllocationIdsOrder = idsOrder;
                 profile._cpuproAllocationSizes = allocationVectors.sizes;
@@ -847,7 +853,6 @@ export function extractFromChromiumPerformanceProfile(
                 profile._cpuproAllocationCodeTypeNames = buildChunkedMap(allocationVectors.codeTypes, allocationChunks, 'codeTypesDict');
                 profile._cpuproAllocationGc = allocationVectors.gc;
                 profile._cpuproAllocationGcIds = updateAllocationsGc(
-                    diagnose,
                     ids,
                     idsOrder,
                     allocationGcs,
@@ -1214,11 +1219,31 @@ function buildChunkedArray<Vector extends Int32Array | Uint32Array | Float64Arra
     return result;
 }
 
+// Allocation IDs of a recording are consecutive; a gap tells of allocations missing from it, such as a chunk lost
+// from a trace. Readers take such IDs by searching them, so only the first gap is told
+function diagnoseAllocationIdGap(
+    diagnose: Diagnose,
+    allocationIds: Float64Array | Uint32Array,
+    index: number,
+    pid: number,
+    tid: number
+) {
+    diagnose('warn', 'Allocation ids are not consecutive', {
+        pid,
+        tid,
+        index,
+        id: allocationIds[index - 1],
+        nextId: allocationIds[index],
+        nextIndex: allocationIds.indexOf(allocationIds[index - 1] + 1, index),
+        length: allocationIds.length,
+        lastId: allocationIds[allocationIds.length - 1]
+    });
+}
+
 // GC of allocations comes as lists of allocation ids by GC value. The lists are written into the GC vector
 // of allocations when chunks have one, otherwise they are given as they are, and consumers take the GC
 // of allocations from them without a vector of a value per allocation
 function updateAllocationsGc(
-    diagnose: Diagnose,
     allocationIds: Float64Array | Uint32Array | undefined,
     allocationIdsOrder: V8CpuProfile['_cpuproAllocationIdsOrder'],
     allocationGcChunks: AllocationIdsByGc[],
@@ -1226,24 +1251,6 @@ function updateAllocationsGc(
 ): AllocationIdsByGc[] | undefined {
     if (!allocationGcChunks.length || !allocationIds) {
         return undefined;
-    }
-
-    if (allocationIdsOrder !== 'consecutive') {
-        for (let index = 1; index < allocationIds.length; index++) {
-            if (allocationIds[index] !== allocationIds[index - 1] + 1) {
-                const indexNextExpected = allocationIds.indexOf(allocationIds[index - 1] + 1, index);
-
-                diagnose('warn', 'Allocation ids are not consecutive, GC mapping will be slower', {
-                    index,
-                    id: allocationIds[index - 1],
-                    nextId: allocationIds[index],
-                    nextIndex: indexNextExpected,
-                    length: allocationIds.length,
-                    lastId: allocationIds[allocationIds.length - 1]
-                });
-                break;
-            }
-        }
     }
 
     if (!allocationGcs) {

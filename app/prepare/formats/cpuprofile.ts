@@ -177,7 +177,7 @@ function extractCombinedAllocationData(
         return allocationData;
     }
 
-    const idsOrder = getNumericArrayOrder(rows.ids);
+    const idsOrder = getNumericArrayOrder(rows.ids).order;
 
     if (idsOrder === 'unordered') {
         diagnose('warn', 'Ignoring allocation data with unsorted IDs');
