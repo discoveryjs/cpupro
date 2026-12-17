@@ -86,7 +86,14 @@ export type V8CpuProfileCpuproExtensions = {
     _cpuproAllocationContextInfo?: AllocationContextInfoVector; // vm state + builtin id
     _cpuproAllocationBuiltinNames?: Record<number, string>; // human-readable builtin names
     _cpuproAllocationVmStateNames?: Record<number, string>; // human-readable vm state names
+    _cpuproAllocationHeapObjectIds?: AllocationHeapObjectIds; // allocations alive in heap snapshots of the capture
 }
+// Pairs of the allocations alive in heap snapshots taken during a capture and the IDs of their objects in the snapshots
+// (the IDs of nodes), in the order they came; an allocation comes once, again only if the IDs of objects were reset
+export type AllocationHeapObjectIds = {
+    allocationIds: Uint32Array;
+    heapObjectIds: Uint32Array;
+};
 export type V8CpuProfileNode<TCallFrame = V8CpuProfileCallFrame> = {
     id: number;
     callFrame: TCallFrame;

@@ -14,6 +14,7 @@ import type {
 } from './types.js';
 import type {
     AllocationGcEpoch,
+    AllocationHeapObjectIds,
     AllocationIdsByGc,
     AllocationIdVector,
     ColumnNumberVector,
@@ -135,6 +136,8 @@ type ChromiumTraceProfileChunkEventData = {
     allocationSamples?: AllocationSamples;
     allocationGc?: AllocationGc;
     allocationGcEpochs?: AllocationGcEpoch[];
+    // A chunk of its own after a heap snapshot: the heap object IDs of the allocations alive in the snapshot
+    allocationHeapObjectIds?: { allocationIds: TraceVector | string; heapObjectIds: TraceVector | string };
 };
 type ChromiumTraceProfileData = {
     pid: number;
@@ -154,6 +157,8 @@ type ChromiumTraceProfileData = {
     allocationGcs: AllocationIdsByGc[];
     // markers of birth epochs of chunks, in chunk order; a chunk may give them without allocations
     allocationGcEpochs: AllocationGcEpoch[];
+    // pairs of allocation IDs and heap object IDs of chunks, in chunk order
+    allocationHeapObjectIds: AllocationHeapObjectIds[];
     // producers of chunks whose allocation vectors are stored in metadata (jsonxl)
     allocationVectorProducers: Set<string>;
 }
@@ -544,6 +549,7 @@ export function extractFromChromiumPerformanceProfile(
                     allocationSegments: [],
                     allocationGcs: [],
                     allocationGcEpochs: [],
+                    allocationHeapObjectIds: [],
                     allocationVectorProducers: new Set()
                 };
 
@@ -653,7 +659,14 @@ export function extractFromChromiumPerformanceProfile(
                 profileData.hasLineColumns ||= isInt32Vector(chunk.lines) && isInt32Vector(chunk.columns);
                 profileData.hasAllocationsMapping ||= isNumberVector(chunk.allocationSampleIds) && chunk.allocationSampleIds.length > 0;
 
-                const { cpuProfile, allocationSamples, allocationGc, allocationGcEpochs, endTime } = chunk;
+                const {
+                    cpuProfile,
+                    allocationSamples,
+                    allocationGc,
+                    allocationGcEpochs,
+                    allocationHeapObjectIds,
+                    endTime
+                } = chunk;
 
                 if (cpuProfile) {
                     profileData.samples += cpuProfile.samples?.length ?? 0;
@@ -679,6 +692,13 @@ export function extractFromChromiumPerformanceProfile(
 
                 if (allocationGcEpochs) {
                     profileData.allocationGcEpochs.push(...allocationGcEpochs);
+                }
+
+                if (allocationHeapObjectIds) {
+                    profileData.allocationHeapObjectIds.push({
+                        allocationIds: decodeChunkVector(allocationHeapObjectIds.allocationIds, Uint32Array),
+                        heapObjectIds: decodeChunkVector(allocationHeapObjectIds.heapObjectIds, Uint32Array)
+                    });
                 }
 
                 if (endTime && endTime > profileData.endTime) {
@@ -861,6 +881,13 @@ export function extractFromChromiumPerformanceProfile(
 
                 if (profileData.allocationGcEpochs.length > 0) {
                     profile._cpuproAllocationGcEpochs = profileData.allocationGcEpochs;
+                }
+
+                if (profileData.allocationHeapObjectIds.length > 0) {
+                    profile._cpuproAllocationHeapObjectIds = concatAllocationHeapObjectIds(
+                        profileData.allocationHeapObjectIds,
+                        diagnose
+                    );
                 }
             }
         }
@@ -1124,11 +1151,19 @@ function concatAllocationSegments(segments: AllocationSampleVectors[], diagnose:
     };
 }
 
+// Concatenates the pairs of chunks, in chunk order, into the capture's pairs
+function concatAllocationHeapObjectIds(segments: AllocationHeapObjectIds[], diagnose: Diagnose): AllocationHeapObjectIds {
+    return {
+        allocationIds: concatSegments(segments, 'allocationIds', Uint32Array, diagnose) ?? new Uint32Array(0),
+        heapObjectIds: concatSegments(segments, 'heapObjectIds', Uint32Array, diagnose) ?? new Uint32Array(0)
+    };
+}
+
 // A vector is taken when every chunk has its segment: a vector absent in all chunks isn't recorded,
 // and a vector absent in some of them can't be aligned with the rows of the other vectors
-function concatSegments<Vector extends Int32Array | Uint32Array>(
-    segments: AllocationSampleVectors[],
-    key: keyof AllocationSampleVectors,
+function concatSegments<Key extends string, Vector extends Int32Array | Uint32Array>(
+    segments: Partial<Record<Key, ArrayLike<number>>>[],
+    key: Key,
     VectorType: { new(length: number): Vector },
     diagnose: Diagnose
 ): Vector | undefined {

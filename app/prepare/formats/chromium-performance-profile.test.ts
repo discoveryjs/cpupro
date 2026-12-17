@@ -823,6 +823,34 @@ test('isolate routes CPU and allocation chunks regardless of producer pid and co
     assert.equal(session.threads.find(thread => thread.pid === 3)!.isolate, 'producer-isolate');
 });
 
+// Chunks of their own after heap snapshots pair allocations alive in a snapshot with the IDs of their objects,
+// as string vectors or arrays; the pairs of a capture's isolate come in chunk order from any producer
+test('pairs of allocations and heap object IDs are concatenated in chunk order of their isolate', () => {
+    const pairsChunk = (ts: number, pid: number, allocationIds: string | number[], heapObjectIds: string | number[]) => ({
+        ...capture,
+        name: 'ProfileChunk',
+        pid,
+        ts,
+        args: { data: { isolate: 'isolate', allocationHeapObjectIds: { allocationIds, heapObjectIds } } }
+    });
+    const session = extractFromChromiumPerformanceProfile([
+        { ...capture, name: 'Profile', args: { data: { startTime: 100, isolate: 'isolate' } } },
+        {
+            ...capture,
+            name: 'ProfileChunk',
+            ts: 1,
+            args: { data: { isolate: 'isolate', allocationSamples: { ids: [1, 2, 3], sizes: [16, 16, 32] } } }
+        },
+        pairsChunk(2, 3, '[3,1]', '[41,43]'),
+        pairsChunk(3, 1, [2], [45])
+    ]);
+
+    assert.deepEqual(session.profiles[0]._cpuproAllocationHeapObjectIds, {
+        allocationIds: Uint32Array.of(3, 1, 2),
+        heapObjectIds: Uint32Array.of(41, 43, 45)
+    });
+});
+
 test('an undeclared isolate does not fall back to a producer profile id', () => {
     const base = { ...capture, id: 'profile' };
     const { diagnostics, diagnose } = createDiagnosticsCollector();
