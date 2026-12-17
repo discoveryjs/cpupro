@@ -303,6 +303,72 @@ export const heapSnapshotHoldersExpand = kind => ({
     }
 });
 
+// The objects alive in a session's snapshots that an entry of the dictionary allocated, by their holders and classes
+export const heapSnapshotAllocatedExpand = kind => ({
+    view: 'expand',
+    when: '#.scope.session.heapSnapshots.[allocations]',
+    className: 'trigger-outside',
+    ...sessionExpandState('heap-snapshot-allocated', true),
+    header: 'text:"Heap snapshot objects allocated here"',
+    content: {
+        view: 'list',
+        data: `
+            $subject: $;
+            #.scope.session.heapSnapshots.[allocations].({
+                heapSnapshot: $,
+                index: #.data.heapSnapshots.indexOf($),
+                allocated: heapSnapshotAllocated("${kind}", $subject)
+            })
+        `,
+        item: {
+            view: 'context',
+            context: '{ ...#, heapSnapshot }',
+            content: [
+                {
+                    view: 'block',
+                    content: [
+                        {
+                            view: 'text-numeric',
+                            data: `
+                                allocated.count
+                                    ? \`\${allocated.count} objects alive of \${allocated.selfSize.bytes()}, retaining \${allocated.retainedSize.bytes()} \`
+                                    : "No objects alive allocated here "
+                            `
+                        },
+                        { view: 'link', href: '=index.pageLink("heap-snapshot")', text: 'heap snapshot →' }
+                    ]
+                },
+                {
+                    view: 'hstack',
+                    when: 'allocated.count',
+                    content: [
+                        {
+                            view: 'table',
+                            data: 'allocated.holders',
+                            limit: 15,
+                            cols: [
+                                { header: 'Held by', content: { view: 'context', data: 'holder', content: ['text:name', ...heapHolderLocation] } },
+                                { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
+                                { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' }
+                            ]
+                        },
+                        {
+                            view: 'table',
+                            data: 'allocated.classes',
+                            limit: 15,
+                            cols: [
+                                { header: 'Class', content: 'text:class.name' },
+                                { header: 'Objects', align: 'right', sorting: 'count desc', content: 'text-numeric:count' },
+                                { header: 'Self size', align: 'right', sorting: 'selfSize desc', content: 'text:selfSize.bytes()' }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+});
+
 export const heapSnapshotSummary = {
     view: 'context',
     context: '{ ...#, heapSnapshot: $ }',

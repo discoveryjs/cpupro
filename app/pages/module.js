@@ -1,6 +1,6 @@
 import { scriptColumns, scriptSummaries } from './scripts-common.js';
 import { sessionExpandState, valueCols } from './common.js';
-import { heapSnapshotHoldersExpand } from './default-page/heap-snapshot.js';
+import { heapSnapshotAllocatedExpand, heapSnapshotHoldersExpand } from './default-page/heap-snapshot.js';
 
 const pageContent = [
     {
@@ -172,7 +172,8 @@ const pageContent = [
         value: '='
     },
 
-    heapSnapshotHoldersExpand('module')
+    heapSnapshotHoldersExpand('module'),
+    heapSnapshotAllocatedExpand('module')
 ];
 
 discovery.page.define('module', {

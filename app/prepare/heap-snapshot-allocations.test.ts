@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { ProfileMemline } from './lines/types.js';
-import { linkHeapSnapshotAllocations } from './heap-snapshot-allocations.js';
+import type { HeapSnapshot } from './heap-snapshot.js';
+import type { CpuProLocation } from './types.js';
+import { NO_NODE } from './heap-snapshot-graph.js';
+import { linkHeapSnapshotAllocations, subjectAllocatedObjects } from './heap-snapshot-allocations.js';
 
 // A memline of allocations by their IDs, consecutive or not, with pairs of allocation IDs and object IDs
 function memlineOf(allocationIds: number[], pairs: [number, number][], consecutive: boolean) {
@@ -47,4 +50,44 @@ test('a memline without pairs links no objects', () => {
     const memline = { ...memlineOf([10], [], true), allocationHeapObjectIds: null };
 
     assert.equal(linkHeapSnapshotAllocations(Uint32Array.of(1), memline), null);
+});
+
+// A snapshot of nodes 0-6 under the root 0: 1 keeps 2 alone, 3 keeps 4, 6 is out of reach. Allocations 0-5 are
+// of site A but allocation 4 of site B; nodes 1, 2, 4 and 6 are of site A, node 2 of two allocations, node 5 of site B
+test('the objects a site allocated: a retained size counted once under another object of the site', () => {
+    const siteA = { callFrame: { module: {} } } as CpuProLocation;
+    const siteB = { callFrame: { module: {} } } as CpuProLocation;
+    const memline = {
+        values: Uint32Array.of(8, 8, 8, 8, 8, 8),
+        breakdowns: [{
+            kind: 'location',
+            population: { samples: Uint32Array.of(0, 0, 0, 0, 1, 0) },
+            locations: { tree: { dictionary: [siteA, siteB], nodes: [0, 1] }, sampleToNode: Uint32Array.of(0, 1) }
+        }]
+    };
+    const snapshot = {
+        allocations: { memline, nodes: Uint32Array.of(1, 2, 2, 4, 5, 6), allocations: Uint32Array.of(0, 1, 2, 3, 4, 5) },
+        nodes: { columns: { self_size: Uint32Array.of(0, 10, 20, 30, 40, 50, 60) } },
+        dominators: Uint32Array.of(NO_NODE, 0, 1, 0, 3, 0, NO_NODE),
+        retainedSizes: Float64Array.of(210, 30, 20, 70, 40, 50, 60),
+        nodeHolders: Uint32Array.of(0, 2, 2, 0, 0, 0, 1),
+        nodeClasses: Uint32Array.of(0, 1, 2, 1, 2, 1, 1),
+        holders: ['(root)', '(unknown)', 'f'],
+        classes: ['(synthetic)', 'Foo', '(string)']
+    } as unknown as HeapSnapshot;
+    const allocated = subjectAllocatedObjects(snapshot, { kind: 'location', entry: siteA })!;
+
+    assert.deepEqual(
+        [allocated.count, allocated.selfSize, allocated.retainedSize],
+        [4, 10 + 20 + 40 + 60, 30 + 40 + 60]
+    );
+    assert.deepEqual(allocated.holders, [
+        { holder: '(unknown)', count: 1, selfSize: 60 },
+        { holder: '(root)', count: 1, selfSize: 40 },
+        { holder: 'f', count: 2, selfSize: 30 }
+    ]);
+    assert.deepEqual(allocated.classes, [
+        { class: 'Foo', count: 2, selfSize: 70 },
+        { class: '(string)', count: 2, selfSize: 60 }
+    ]);
 });

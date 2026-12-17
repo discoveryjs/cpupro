@@ -1,6 +1,7 @@
 const { AncestorSubsetCallTree } = require('../prepare/computations/call-tree.js');
 const { AncestorSubsetTreeMetrics } = require('../prepare/computations/metrics.js');
 const { sessionExpandState } = require('./common.js');
+const { heapSnapshotAllocatedExpand } = require('./default-page/heap-snapshot.js');
 
 // Call sites leading to the location: its ancestors in the tree of locations, merged by location
 const ancestorsTree = {
@@ -114,7 +115,9 @@ const pageContent = [
                 content: ancestorsTree
             }
         }
-    }
+    },
+
+    heapSnapshotAllocatedExpand('location')
 ];
 
 discovery.page.define('location', {

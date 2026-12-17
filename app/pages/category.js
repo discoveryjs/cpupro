@@ -1,5 +1,5 @@
 import { callFramesCol, sessionExpandState, valueCols } from './common.js';
-import { heapSnapshotHoldersExpand } from './default-page/heap-snapshot.js';
+import { heapSnapshotAllocatedExpand, heapSnapshotHoldersExpand } from './default-page/heap-snapshot.js';
 
 const pageContent = [
     {
@@ -188,7 +188,8 @@ const pageContent = [
         value: '='
     },
 
-    heapSnapshotHoldersExpand('category')
+    heapSnapshotHoldersExpand('category'),
+    heapSnapshotAllocatedExpand('category')
 ];
 
 discovery.page.define('category', {

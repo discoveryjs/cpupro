@@ -1,7 +1,7 @@
 const { SubsetCallTree, AncestorSubsetCallTree } = require('../prepare/computations/call-tree.js');
 const { SubsetTreeMetrics, AncestorSubsetTreeMetrics } = require('../prepare/computations/metrics.js');
 const { sessionExpandState } = require('./common.js');
-const { heapSnapshotHoldersExpand } = require('./default-page/heap-snapshot.js');
+const { heapSnapshotAllocatedExpand, heapSnapshotHoldersExpand } = require('./default-page/heap-snapshot.js');
 const { resolveScopeProfileLine, resolveScopeProfileLineBreakdown } = require('../jora/profile.js');
 
 const descendantTree = {
@@ -345,7 +345,8 @@ const pageContent = [
         subsetTreeValues: '=#.subsetTreeValues'
     },
 
-    heapSnapshotHoldersExpand('callFrame')
+    heapSnapshotHoldersExpand('callFrame'),
+    heapSnapshotAllocatedExpand('callFrame')
 ];
 
 discovery.page.define('call-frame', {

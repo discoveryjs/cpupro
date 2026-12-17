@@ -1,7 +1,9 @@
 import type { HeapSnapshotColumn } from './formats/heap-snapshot.js';
-import type { HeapSnapshot } from './heap-snapshot.js';
+import type { HeapSnapshot, HeapSnapshotClass } from './heap-snapshot.js';
+import type { HeapSnapshotHolder } from './heap-snapshot-holders.js';
 import type { ProfileMemline } from './lines/types.js';
-import type { CpuProLocation } from './types.js';
+import type { CpuProCallFrame, CpuProCategory, CpuProLocation, CpuProModule, CpuProPackage } from './types.js';
+import { NO_NODE } from './heap-snapshot-graph.js';
 import { countingSort, createUint32Progression } from './misc/utils.js';
 
 // The links of a heap snapshot's objects to their allocations: the allocations a capture of the snapshot's thread
@@ -27,6 +29,25 @@ export type HeapSnapshotAllocationSite = {
     selfSize: number;
     allocations: number;
     size: number; // the sizes of the allocations
+};
+
+// An entry of the session's dictionary whose allocations are linked to objects of a snapshot
+export type HeapSnapshotAllocationSubject =
+    | { kind: 'location'; entry: CpuProLocation }
+    | { kind: 'callFrame'; entry: CpuProCallFrame }
+    | { kind: 'module'; entry: CpuProModule }
+    | { kind: 'package'; entry: CpuProPackage }
+    | { kind: 'category'; entry: CpuProCategory };
+
+// The objects alive in a snapshot that a subject allocated: their count, self size and retained size, the memory
+// freed with them, which counts once an object of the subject another one keeps alone; and them by their holders
+// and classes, the most of their self size first
+export type HeapSnapshotAllocatedObjects = {
+    count: number;
+    selfSize: number;
+    retainedSize: number;
+    holders: { holder: HeapSnapshotHolder; count: number; selfSize: number }[];
+    classes: { class: HeapSnapshotClass; count: number; selfSize: number }[];
 };
 
 const NO_ALLOCATION = 0xffffffff;
@@ -251,4 +272,143 @@ export function classAllocationSites(snapshot: HeapSnapshot, nodeClass: number):
             selfSize: objectsOfClass.selfSize - linked.selfSize
         }
     };
+}
+
+// PERF: An object of the subject counts in the retained size unless a dominator of it is of the subject. Whether
+// a node has a dominator of the subject is found once per node on the dominator chains walked, so the walks take
+// at most a pass over the nodes, rather than the depth of the dominator tree per object
+export function subjectAllocatedObjects(
+    snapshot: HeapSnapshot,
+    subject: HeapSnapshotAllocationSubject
+): HeapSnapshotAllocatedObjects | null {
+    if (snapshot.allocations === null) {
+        return null;
+    }
+
+    const { memline, nodes, allocations } = snapshot.allocations;
+    const locationOf = allocationLocations(memline);
+    const selfSizes = snapshot.nodes.columns.self_size;
+    const subjectNodes: number[] = [];
+
+    for (let link = 0; link < nodes.length; link++) {
+        const node = nodes[link];
+        const location = locationOf(allocations[link]);
+        const ofSubject = location !== null && locationOfSubject(location, subject);
+        const lastNode = subjectNodes[subjectNodes.length - 1];
+
+        // an object of several allocations is of the subject once
+        if (ofSubject && node !== lastNode) {
+            subjectNodes.push(node);
+        }
+    }
+
+    const { dominators, retainedSizes, nodeHolders, nodeClasses } = snapshot;
+    const nodeStates = new Uint8Array(dominators.length);
+    const holders = new Map<number, { holder: HeapSnapshotHolder; count: number; selfSize: number }>();
+    const classes = new Map<number, { class: HeapSnapshotClass; count: number; selfSize: number }>();
+    let selfSize = 0;
+    let retainedSize = 0;
+
+    for (let i = 0; i < subjectNodes.length; i++) {
+        nodeStates[subjectNodes[i]] = SUBJECT;
+    }
+
+    for (let i = 0; i < subjectNodes.length; i++) {
+        const node = subjectNodes[i];
+        const holder = nodeHolders[node];
+        const nodeClass = nodeClasses[node];
+        const nodeSelfSize = selfSizes[node];
+        let holderRow = holders.get(holder);
+        let classRow = classes.get(nodeClass);
+
+        if (holderRow === undefined) {
+            holderRow = { holder: snapshot.holders[holder], count: 0, selfSize: 0 };
+            holders.set(holder, holderRow);
+        }
+
+        if (classRow === undefined) {
+            classRow = { class: snapshot.classes[nodeClass], count: 0, selfSize: 0 };
+            classes.set(nodeClass, classRow);
+        }
+
+        holderRow.count++;
+        holderRow.selfSize += nodeSelfSize;
+        classRow.count++;
+        classRow.selfSize += nodeSelfSize;
+        selfSize += nodeSelfSize;
+
+        if (!hasSubjectDominator(dominators, nodeStates, node)) {
+            retainedSize += retainedSizes[node];
+        }
+    }
+
+    return {
+        count: subjectNodes.length,
+        selfSize,
+        retainedSize,
+        holders: [...holders.values()].sort((a, b) => b.selfSize - a.selfSize),
+        classes: [...classes.values()].sort((a, b) => b.selfSize - a.selfSize)
+    };
+}
+
+// The states of nodes for the walks of dominator chains (0 is unknown), a node of the subject is SUBJECT before
+// the walks
+const SUBJECT = 1;
+const UNDER_SUBJECT = 2;
+const NOT_UNDER_SUBJECT = 4;
+
+function locationOfSubject(location: CpuProLocation, subject: HeapSnapshotAllocationSubject) {
+    const { callFrame } = location;
+
+    switch (subject.kind) {
+        case 'location':
+            return location === subject.entry;
+
+        case 'callFrame':
+            return callFrame === subject.entry;
+
+        case 'module':
+            return callFrame.module === subject.entry;
+
+        case 'package':
+            return callFrame.module.package === subject.entry;
+
+        case 'category':
+            return callFrame.module.category === subject.entry;
+    }
+}
+
+// Whether a dominator of a node is of the subject: the chain is walked up to a node of a known state, then the nodes
+// walked take the answer
+function hasSubjectDominator(dominators: Uint32Array, states: Uint8Array, node: number) {
+    const walked: number[] = [];
+    let dominator = dominators[node];
+    let under = false;
+
+    while (dominator !== NO_NODE) {
+        const state = states[dominator];
+
+        if (state & (SUBJECT | UNDER_SUBJECT)) {
+            under = true;
+            break;
+        }
+
+        if (state & NOT_UNDER_SUBJECT) {
+            break;
+        }
+
+        walked.push(dominator);
+        dominator = dominators[dominator];
+    }
+
+    // a node of the subject keeps its SUBJECT bit and takes the state of its dominators beside it
+    const known = under
+        ? UNDER_SUBJECT
+        : NOT_UNDER_SUBJECT;
+
+    for (let i = 0; i < walked.length; i++) {
+        states[walked[i]] |= known;
+    }
+
+    return under;
 }
