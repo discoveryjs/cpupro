@@ -95,7 +95,7 @@ describe('PopulationFiltered', () => {
         viewport.destroy();
     });
 
-    test('interval totals sum accepted events from records of parts and events of their pieces', () => {
+    test('interval and mask totals sum accepted events from records of parts and events of their pieces', () => {
         const eventCount = 5000;
         const random = (seed: number) => () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32;
         const next = random(7);
@@ -111,7 +111,7 @@ describe('PopulationFiltered', () => {
         const population = new Population(samples, values, 50, undefined, classes);
         const viewport = new PopulationFiltered(population);
         const filtered = new PopulationFiltered(viewport);
-        const sampleMask = Uint8Array.from({ length: 50 }, (_, sample) => sample % 3 === 0 ? 0 : 1);
+        const sampleAccepts = Uint8Array.from({ length: 50 }, (_, sample) => sample % 3 === 0 ? 1 : 0);
         // Short and long intervals, nested and overlapping ones, at and between the bounds of parts
         const { partEvents } = population.records;
         const intervals = [
@@ -121,21 +121,28 @@ describe('PopulationFiltered', () => {
         ];
         const starts = Uint32Array.from(intervals, interval => interval[0]);
         const ends = Uint32Array.from(intervals, interval => interval[1]);
-        const verify = (mask: Uint8Array | null) => {
-            const totals = filtered.intervalTotals(starts, ends, mask);
+        // Consecutive bounds at and between the bounds of parts, near their edges; masks beyond 32 go in a second word
+        const bounds = Uint32Array.from(new Set([
+            0, 1, 2, 3, 700, 701, partEvents[3], partEvents[3] + 1, partEvents[10], 2500, partEvents[40] - 1,
+            partEvents[40], 4998, eventCount
+        ])).sort();
+        const masks = Array.from({ length: 34 }, (_, k) => Uint8Array.from({ length: 51 }, (_, sample) => sample % (k + 1) === 0 ? 1 : 0));
+        const verify = () => {
+            const totals = filtered.intervalTotals(starts, ends);
+            const maskTotals = filtered.maskIntervalTotals(bounds, masks);
             const destinations = filtered.samples;
             const covered = filtered.values;
             const cuts = new Map(filtered.boundaryCuts.map(cut => [cut.index, cut.value]));
+            const accepted = (event: number) => values[event] !== 0 && destinations[event] !== filtered.sinkId;
 
             for (let i = 0; i < intervals.length; i++) {
                 let count = 0;
                 let total = 0;
 
                 for (let event = starts[i]; event < ends[i]; event++) {
-                    const sample = destinations[event];
                     const cut = cuts.get(event) ?? 0;
 
-                    if (covered[event] !== 0 && sample !== filtered.sinkId && (mask === null || mask[sample] === 1)) {
+                    if (covered[event] !== 0 && accepted(event)) {
                         count += cut === values[event] ? 0 : 1;
                         total += covered[event] - cut;
                     }
@@ -144,32 +151,46 @@ describe('PopulationFiltered', () => {
                 assert.equal(totals.samplesCount[i], count, `count of ${intervals[i]}`);
                 assert.equal(totals.samplesTotal[i], total, `total of ${intervals[i]}`);
             }
+
+            // Mask totals are of whole values whatever the ranges
+            for (let k = 0; k < masks.length; k++) {
+                for (let i = 0; i < bounds.length - 1; i++) {
+                    let count = 0;
+                    let total = 0;
+
+                    for (let event = bounds[i]; event < bounds[i + 1]; event++) {
+                        if (accepted(event) && masks[k][destinations[event]] === 1) {
+                            count++;
+                            total += values[event];
+                        }
+                    }
+
+                    assert.equal(maskTotals.counts[k][i], count, `mask ${k} count of ${bounds[i]}-${bounds[i + 1]}`);
+                    assert.equal(maskTotals.totals[k][i], total, `mask ${k} total of ${bounds[i]}-${bounds[i + 1]}`);
+                }
+            }
         };
 
-        verify(null);
-        verify(sampleMask);
+        verify();
 
         // A range holding the end of a part and the start of the next one
         const partPosition = population.cumulative[partEvents[10]];
 
         filtered.setRanges([{ start: partPosition - 1.5, end: partPosition + 1.5 }]);
-        verify(null);
+        verify();
         filtered.resetRange();
 
         // Acceptance by classes (records of parts), by samples, and with ranges cutting edge events
         filtered.filter.set({ key: 'kinds', domain: 'event', size: eventCount, values: kinds, accepts: Uint8Array.of(1, 0, 1) });
-        verify(null);
-        verify(sampleMask);
-        viewport.filter.set({ key: 'samples', domain: 'sample', size: 50, accepts: sampleMask.map(accepted => 1 - accepted) });
-        verify(sampleMask);
+        verify();
+        viewport.filter.set({ key: 'samples', domain: 'sample', size: 50, accepts: sampleAccepts });
+        verify();
         filtered.setRanges([{ start: 1000.5, end: 30000.5 }, { start: 100000.25, end: 200000.75 }]);
-        verify(null);
-        verify(sampleMask);
+        verify();
 
         // A filter over values that classes don't keep reads compiled destinations
         filtered.filter.set({ key: 'events', domain: 'event', size: eventCount, accepts: Uint8Array.from({ length: eventCount }, (_, i) => i % 5 === 0 ? 0 : 1) });
-        verify(null);
-        verify(sampleMask);
+        verify();
         filtered.destroy();
         viewport.destroy();
     });
