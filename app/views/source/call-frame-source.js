@@ -196,8 +196,7 @@ const sourceQuery = `{
                 prop: 'nestedValue',
                 postfix: $unit,
                 tooltip: $nestedValueTooltipView
-            },
-            [{ t: $ }]
+            }
         ]).[];
 
     // $allocationMarks: #.currentProfile | type = 'memory'

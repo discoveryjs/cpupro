@@ -35,6 +35,29 @@ test('the call frame source marks the values of the locations of the call frame 
     const { marks } = model.query(sourceQuery, first, { scope }) as { marks: Mark[] };
     const sampleMarks = marks.filter(mark => mark.kind === 'self' || mark.kind === 'nested');
 
+    // The source view skips a mark without an offset
+    assert.deepEqual(marks.filter(mark => typeof mark.offset !== 'number'), []);
+
     assert.deepEqual(sampleMarks.map(mark => [mark.kind, mark.offset, mark.prop]), [['self', 10, 'selfValue']]);
     assert.equal(sampleMarks[0].value, dict.getEntry(location));
+});
+
+// Samples of a location without a position (missed data of the profile) are marked at the start of the function
+test('a location without an offset is marked as misattributed at the start of its call frame', async () => {
+    const { profile, scriptsMap } = await createProfileFixture({ cpuOnly: true });
+    const breakdown = profile.timeline!.breakdowns[0];
+    const scope = createRootScope([], profile, 'timeline', breakdown.kind);
+    const [, first] = breakdown.callFrames!.tree.dictionary;
+    const location = breakdown.locations!.filtered.dict.dictionary.find(location => location.callFrame === first)!;
+
+    scriptsMap.get(1)!.source = 'first() { a(); }\nsecond() { b(); }\n';
+    location.scriptOffset = -1;
+
+    const { marks } = model.query(sourceQuery, first, { scope }) as { marks: (Mark & { className?: string })[] };
+
+    assert.deepEqual(
+        marks.filter(mark => mark.kind === 'self').map(mark => [mark.offset, mark.className]),
+        [[first.start, 'noloc']]
+    );
+    assert.deepEqual(marks.filter(mark => typeof mark.offset !== 'number'), []);
 });
