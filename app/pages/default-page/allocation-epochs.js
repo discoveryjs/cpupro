@@ -52,6 +52,44 @@ const epochsTable = scopeValueContent('birthEpochRows', {
     ]
 });
 
+// Marks of epochs over the axis of the timelines, a mark selecting its interval of the scope line
+const epochMarks = {
+    view: 'block',
+    className: 'category-timelines-item',
+    content: [
+        'block{ className: "label", content: "text:\\"Born after\\"" }',
+        'block{ className: "total-percent" }',
+        {
+            view: 'update-on-line-metrics-changes',
+            metrics: '=#.scope.breakdown.populationViewport',
+            content: {
+                view: 'line-intervals',
+                className: 'allocation-epoch-marks',
+                zoom: true,
+                // Collections take the colors of the lifespans they end, as in the GCs of deaths
+                data: `allocationBirthEpochIntervals().({
+                    ...,
+                    color: marker.type = 2
+                        ? "long-lived".color()
+                        : marker.type = 1
+                            ? "short-lived".color()
+                            : "alive".color()
+                })`,
+                itemConfig: {
+                    view: 'block',
+                    className: 'epoch',
+                    tooltip: 'text:' + epochLabel,
+                    postRender(el, _, interval, context) {
+                        const { range } = resolveScopeProfileLine(null, context);
+
+                        el.addEventListener('click', () => range.selection.setRange(interval.start, interval.end));
+                    }
+                }
+            }
+        }
+    ]
+};
+
 // Allocations by the collection they were born after: a birth epoch is a range of the memline, so selecting an epoch
 // is a range selection of the memline, which the pages follow
 export const allocationEpochs = withScopeValue('birthEpochRows', `=[
@@ -68,5 +106,5 @@ export const allocationEpochs = withScopeValue('birthEpochRows', `=[
             content: 'text:"Allocation epochs"'
         }
     ],
-    content: epochsTable
+    content: [epochMarks, epochsTable]
 });

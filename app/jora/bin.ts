@@ -1078,6 +1078,58 @@ export const methods = {
         return rows;
     },
 
+    // Birth epochs as intervals of the scope line's axis, marks of the collections between them: the range of a run on
+    // the memline, or of the events its allocations map to on another line; none when the mapping isn't monotonic. An
+    // epoch without allocations, a collection right after another, is a point at the start of the next epoch
+    allocationBirthEpochIntervals() {
+        const scopeLine = resolveScopeProfileLine(null, this.context);
+        const line = resolveScopeProfileLine('memline', this.context) as ProfileMemline | null;
+        const epochs = line?.allocationBirthEpochs ?? null;
+        const axisBreakdown = scopeLine?.breakdowns[0];
+
+        if (!scopeLine || !line || epochs === null || !axisBreakdown) {
+            return [];
+        }
+
+        const mapping = scopeLine === line
+            ? null
+            : line.mappings[scopeLine.type] ?? null;
+
+        if (scopeLine !== line && (mapping === null || !mapping.nondecreasing)) {
+            return [];
+        }
+
+        const { cumulative, cumulativeEnd } = axisBreakdown.population;
+        const origin = lineExtent(scopeLine).start;
+        const position = (event: number) => event < cumulative.length
+            ? origin + cumulative[event]
+            : origin + cumulativeEnd;
+        // The first axis event of allocations, past the axis events after the last allocation, and the end of the axis
+        // events of their last allocation
+        const axisStart = (allocation: number) => mapping === null || allocation === mapping.targets.length
+            ? allocation
+            : mapping.targets[allocation];
+        const axisEnd = (allocationEnd: number) => mapping === null
+            ? allocationEnd
+            : mapping.targets[allocationEnd - 1] + 1;
+        const intervals: ({ marker: (typeof epochs.dict)[number] } & Range)[] = [];
+
+        for (let i = 0; i < epochs.starts.length; i++) {
+            const start = position(axisStart(epochs.starts[i]));
+            const end = epochs.ends[i] > epochs.starts[i]
+                ? position(axisEnd(epochs.ends[i]))
+                : start;
+
+            intervals.push({
+                marker: epochs.dict[epochs.groups[i]],
+                start,
+                end
+            });
+        }
+
+        return intervals;
+    },
+
     // Totals of an allocation attribute in the viewport populations of the scope line and the memline, as a single
     // bin over the scope line viewport; unlike bins, they don't depend on the window of histogram data
     viewportAllocationAttribute(name: ProfileLineAttribute['name']) {

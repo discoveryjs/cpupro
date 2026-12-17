@@ -1538,6 +1538,36 @@ test('birth epoch rows give each run its marker, its range on the memline axis a
     assert.deepEqual(rows().map(row => row.value), [16, 0, 0]);
 });
 
+test('birth epochs are intervals of the scope axis: runs on the memline, the events they map to on a timeline', async () => {
+    // A run per marker: the start and the last epochs are empty, and so is the epoch between two collections in a row
+    const markers = [10, 11, 12, 13, 14].map((epoch, index) => ({ epoch, type: index === 0 ? 0 : 1, lastAllocationId: 0 }));
+    const starts = Uint32Array.of(0, 0, 1, 1, 3, 3);
+    const epochs = {
+        name: 'birthEpoch',
+        starts: starts.subarray(0, 5),
+        ends: starts.subarray(1),
+        groups: Uint32Array.of(0, 1, 2, 3, 4),
+        dict: markers
+    };
+    const intervals = (context: Awaited<ReturnType<typeof createContext>>) => methods.allocationBirthEpochIntervals.call({ context })
+        .map(interval => [interval.marker.epoch, interval.start, interval.end]);
+
+    // A memline of allocations of 3, 4 and 5 bytes
+    const { line, breakdown } = await createLineFixture({ type: 'memline', values: new Uint32Array([3, 4, 5]) });
+    const memlineContext = scopeContext(breakdown);
+
+    Object.assign(line, { allocationBirthEpochs: epochs });
+    assert.deepEqual(intervals(memlineContext), [[10, 0, 0], [11, 0, 3], [12, 3, 3], [13, 3, 12], [14, 12, 12]]);
+
+    // A timeline of samples at 125, 135 and 145 to 150, an allocation mapped to every sample
+    const timelineContext = await createContext();
+    const { source } = await createMappedSource(timelineContext.scope.line);
+
+    Object.assign(source, { allocationBirthEpochs: epochs });
+    Object.assign(timelineContext.scope.profile, { memline: source });
+    assert.deepEqual(intervals(timelineContext), [[10, 125, 125], [11, 125, 135], [12, 135, 135], [13, 135, 150], [14, 150, 150]]);
+});
+
 test('allocation attribute rows take dictionary order, entry colors and whole-line totals', async () => {
     const { line, breakdown } = await createLineFixture({
         type: 'memline',

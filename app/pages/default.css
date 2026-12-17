@@ -552,6 +552,27 @@
 /**
 * Allocation epochs
 **/
+.page-default .allocation-epoch-marks {
+    position: relative;
+    height: 12px;
+    margin: 0 1px;
+    contain: paint;
+    border-bottom: 1px solid #0004;
+}
+.page-default .allocation-epoch-marks > .interval {
+    box-sizing: border-box;
+    border-left: 1px solid var(--discovery-background-color);
+    pointer-events: all;
+    cursor: pointer;
+    opacity: .75;
+}
+.page-default .allocation-epoch-marks > .interval:hover {
+    opacity: 1;
+}
+.page-default .allocation-epoch-marks .epoch {
+    position: absolute;
+    inset: 0;
+}
 .page-default .allocation-epochs-table {
     grid-column: 1 / 4;
     position: relative;

@@ -27,3 +27,14 @@ test('selecting an epoch selects its range of the memline', async () => {
     select.onClick(null, { range: { start: 48, end: 160 } }, scopeContext(breakdown));
     assert.deepEqual(line.range.selection.ranges, [{ start: 48, end: 160 }]);
 });
+
+test('clicking the mark of an epoch selects its interval of the scope line', async () => {
+    const { line, breakdown } = await createLineFixture({ type: 'memline', values: new Uint32Array([16, 32, 48, 64]) });
+    const marks = findView(allocationEpochs, { view: 'line-intervals' });
+    const listeners = {};
+    const el = { addEventListener: (type, listener) => listeners[type] = listener };
+
+    marks.itemConfig.postRender(el, null, { start: 16, end: 96 }, scopeContext(breakdown));
+    listeners.click();
+    assert.deepEqual(line.range.selection.ranges, [{ start: 16, end: 96 }]);
+});
