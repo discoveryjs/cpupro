@@ -12,6 +12,7 @@ import type {
     UniformTraceEvent
 } from './types.js';
 import type {
+    AllocationGcEpoch,
     AllocationIdsByGc,
     AllocationIdVector,
     ColumnNumberVector,
@@ -132,6 +133,7 @@ type ChromiumTraceProfileChunkEventData = {
     allocationSampleIds?: AllocationIdVector | Int32Array;
     allocationSamples?: AllocationSamples;
     allocationGc?: AllocationGc;
+    allocationGcEpochs?: AllocationGcEpoch[];
 };
 type ChromiumTraceProfileData = {
     pid: number;
@@ -149,6 +151,8 @@ type ChromiumTraceProfileData = {
     // decoded vector segments of chunks, in chunk order
     allocationSegments: AllocationSampleVectors[];
     allocationGcs: AllocationIdsByGc[];
+    // markers of birth epochs of chunks, in chunk order; a chunk may give them without allocations
+    allocationGcEpochs: AllocationGcEpoch[];
     // producers of chunks whose allocation vectors are stored in metadata (jsonxl)
     allocationVectorProducers: Set<string>;
 }
@@ -535,6 +539,7 @@ export function extractFromChromiumPerformanceProfile(
                     allocationChunks: [],
                     allocationSegments: [],
                     allocationGcs: [],
+                    allocationGcEpochs: [],
                     allocationVectorProducers: new Set()
                 };
 
@@ -644,7 +649,7 @@ export function extractFromChromiumPerformanceProfile(
                 profileData.hasLineColumns ||= isInt32Vector(chunk.lines) && isInt32Vector(chunk.columns);
                 profileData.hasAllocationsMapping ||= isNumberVector(chunk.allocationSampleIds) && chunk.allocationSampleIds.length > 0;
 
-                const { cpuProfile, allocationSamples, allocationGc, endTime } = chunk;
+                const { cpuProfile, allocationSamples, allocationGc, allocationGcEpochs, endTime } = chunk;
 
                 if (cpuProfile) {
                     profileData.samples += cpuProfile.samples?.length ?? 0;
@@ -666,6 +671,10 @@ export function extractFromChromiumPerformanceProfile(
 
                 if (allocationSamples) {
                     profileData.allocationChunks.push(allocationSamples);
+                }
+
+                if (allocationGcEpochs) {
+                    profileData.allocationGcEpochs.push(...allocationGcEpochs);
                 }
 
                 if (endTime && endTime > profileData.endTime) {
@@ -840,6 +849,10 @@ export function extractFromChromiumPerformanceProfile(
                     allocationGcs,
                     allocationVectors.gc
                 );
+
+                if (profileData.allocationGcEpochs.length > 0) {
+                    profile._cpuproAllocationGcEpochs = profileData.allocationGcEpochs;
+                }
             }
         }
 

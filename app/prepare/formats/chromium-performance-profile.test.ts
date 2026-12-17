@@ -1390,6 +1390,25 @@ test('allocation vectors and dictionaries of chunks are concatenated in chunk or
     });
 });
 
+// The markers of birth epochs come with allocation rows or in a chunk of their own, in the order of collections
+test('markers of birth epochs of chunks are published in chunk order, a chunk without allocations included', () => {
+    const start = { epoch: 3, type: 0, lastAllocationId: 0 };
+    const minor = { epoch: 4, type: 1, lastAllocationId: 1 };
+    const major = { epoch: 5, type: 2, lastAllocationId: 2 };
+    const profile = extractFromChromiumPerformanceProfile(captureEvents([
+        { allocationSamples: { ids: [1, 2], sizes: [8, 16] }, allocationGcEpochs: [start, minor] },
+        { allocationGcEpochs: [major] },
+        { allocationSamples: { ids: [3], sizes: [24] } }
+    ])).profiles[0];
+
+    assert.deepEqual(publishedAllocations(profile), {
+        _cpuproAllocationIds: new Uint32Array([1, 2, 3]),
+        _cpuproAllocationIdsOrder: 'consecutive',
+        _cpuproAllocationSizes: new Uint32Array([8, 16, 24]),
+        _cpuproAllocationGcEpochs: [start, minor, major]
+    });
+});
+
 test('allocation rows without GC data are published without a GC vector', () => {
     const profile = extractFromChromiumPerformanceProfile(captureEvents([
         { allocationSamples: { ids: [1, 2], sizes: [8, 16] } }

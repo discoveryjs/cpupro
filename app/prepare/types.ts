@@ -19,6 +19,13 @@ export type AllocationSizeVector = number[] | Uint32Array;
 export type AllocationScriptIdVector = number[] | Uint32Array;
 export type AllocationGcVector = number[] | Uint32Array;
 export type AllocationIdsByGc = Record<string, Uint32Array>; // allocation ids by the GC value they take
+// A collection (or the start of a profile) after which allocations of IDs above lastAllocationId are born: epoch and
+// type are those of GC values (epoch << 2 | type), the type 0 for the start, 1 for a minor GC and 2 for a major one
+export type AllocationGcEpoch = {
+    epoch: number;
+    type: number;
+    lastAllocationId: number;
+};
 export type AllocationTypeVector = number[] | Uint32Array;
 export type AllocationSpaceVector = number[] | Uint32Array;
 export type AllocationCodeTypeVector = number[] | Uint32Array;
@@ -68,6 +75,7 @@ export type V8CpuProfileCpuproExtensions = {
     _cpuproAllocationScriptIds?: AllocationScriptIdVector; // allocation script ids in profile-local numeric domain
     _cpuproAllocationGc?: AllocationGcVector; // GC state (lower 2 bits) + epoch (upper bits)
     _cpuproAllocationGcIds?: AllocationIdsByGc[]; // GC lists in order instead of _cpuproAllocationGc, unlisted take 0
+    _cpuproAllocationGcEpochs?: AllocationGcEpoch[]; // birth epochs of allocations, in the order of collections
     _cpuproAllocationTypes?: AllocationTypeVector; // V8 map type IDs
     _cpuproAllocationTypeNames?: Record<number, string>; // human-readable type names
     _cpuproAllocationSpaces?: AllocationSpaceVector; // V8 map space IDs
