@@ -1,6 +1,7 @@
 import type { V8CpuProfileNode, V8CpuProfileCallFrame, IProfileScriptsMap } from '../types';
 import type { Dictionary } from '../dictionary';
 import { findMaxId } from '../misc/utils';
+import { getScriptOffsetFromLineColumn } from '../misc/script-function-resolution';
 
 export class GeneratedNodes {
     dict: Dictionary;
@@ -135,10 +136,30 @@ export function createNodeScriptOffsets(
 
         if (typeof parentScriptOffset === 'number') {
             nodeScriptOffsets[i] = parentScriptOffset;
-        } else {
-            if (parentLineNumber !== -1 && parentColumnNumber !== -1 && nodeParent[i] > 0) {
+        } else if (parentLineNumber !== -1 && parentColumnNumber !== -1 && nodeParent[i] > 0) {
+            const callFrame = dict.callFrames[callFrameByNodeIndex[nodeParent[i]]];
+            const script = callFrame.script;
+            let positionOffset = -1;
+
+            if (script !== null) {
+                // a call position is in the document of the script, its first line starts at the column offset
+                const line = parentLineNumber - script.lineOffset;
+                const column = line === 0
+                    ? parentColumnNumber - script.columnOffset
+                    : parentColumnNumber;
+
+                positionOffset = getScriptOffsetFromLineColumn(script, line, column);
+            }
+
+            // V8 gives some calls without a position the start of their script. A position before the start
+            // of the call frame is no position of it, and its location would give the call frame to every reader
+            // of the position; the location of a call is resolved here, so profiles without sample positions
+            // have their call sites located too
+            const beforeCallFrame = positionOffset !== -1 && positionOffset < callFrame.start;
+
+            if (!beforeCallFrame) {
                 nodeScriptOffsets[i] = dict.resolveLocation(
-                    dict.callFrames[callFrameByNodeIndex[nodeParent[i]]],
+                    callFrame,
                     null,
                     -1,
                     parentLineNumber,

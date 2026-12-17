@@ -36,11 +36,17 @@ export function createLocationsFromScriptOffsets(
         callFrameSites.sitesOf(callFrameIndices, scriptOffsets, null, locations);
 
         for (let i = callFrameSiteLocations.length; i < callFrameSites.count; i++) {
-            callFrameSiteLocations.push(dict.resolveLocationIndex(
-                callFrames[callFrameSites.owners[i]],
-                null,
-                callFrameSites.offsets[i]
-            ));
+            const callFrame = callFrames[callFrameSites.owners[i]];
+            let scriptOffset = callFrameSites.offsets[i];
+
+            // V8 gives some ticks and calls without a position the start of their script. An offset before the start
+            // of the call frame is no position of it, and its location would give the call frame to every reader
+            // of the offset
+            if (scriptOffset < callFrame.start) {
+                scriptOffset = -1;
+            }
+
+            callFrameSiteLocations.push(dict.resolveLocationIndex(callFrame, null, scriptOffset));
         }
 
         for (let i = 0; i < locations.length; i++) {

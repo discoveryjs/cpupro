@@ -3,6 +3,7 @@ import { test } from 'vitest';
 import { createScriptFixture, parseScriptFixture } from '../../../test/fixtures/scripts.js';
 import { Dictionary } from '../dictionary.js';
 import { ProfileScriptsMap } from './scripts.js';
+import { createNodeScriptOffsets } from './nodes.js';
 import {
     CONTEXT_KIND_BUILTIN,
     CONTEXT_KIND_JS,
@@ -13,7 +14,7 @@ import {
     createLocationsFromScriptOffsets,
     createVectorLocations
 } from './locations.js';
-import type { CpuProLocation } from '../types.js';
+import type { CpuProLocation, V8CpuProfileNode } from '../types.js';
 
 // Offsets 15 and 22 are inside "a" of script 7 and inside "c" of script 8, offsets 44 and 51 are inside "b"
 function createScripts() {
@@ -409,6 +410,60 @@ test('locates a nested call without call coordinates at the location without a p
     assert.notEqual(nestedCallLocation, callFrame.location);
     assert.equal(nestedCallLocation.callFrame, callFrame);
     assert.equal(nestedCallLocation.scriptOffset, -1);
+});
+
+test('locates a call and a sample at the start of the script inside a later function without a position', () => {
+    const { dictionary, scripts } = createScripts();
+    const callFrameA = {
+        scriptId: 7,
+        url: 'first.js',
+        functionName: 'a',
+        lineNumber: 0,
+        columnNumber: 9
+    };
+    const callFrameB = {
+        scriptId: 7,
+        url: 'first.js',
+        functionName: 'b',
+        lineNumber: 1,
+        columnNumber: 9
+    };
+    const a = dictionary.resolveCallFrameIndex(callFrameA, scripts);
+    const b = dictionary.resolveCallFrameIndex(callFrameB, scripts);
+    // the root calls "b", which calls "a" at the start of the script and is sampled there
+    const nodes = [
+        {},
+        {},
+        { parentLineNumber: 0, parentColumnNumber: 0 }
+    ] as V8CpuProfileNode[];
+    const nodeParent = new Uint32Array([0, 0, 1]);
+    const nodeCallFrames = new Uint32Array([dictionary.callFrames.wellKnownIndex.root, b, a]);
+    const result = createLocationsFromScriptOffsets(
+        dictionary,
+        nodeParent,
+        createNodeScriptOffsets(nodes, nodeParent, null, nodeCallFrames, dictionary),
+        nodeCallFrames,
+        new Uint32Array([1]),
+        new Int32Array([0])
+    )!;
+    // an allocation of the top-level code at the start of the script is located after the call and the sample
+    const allocations = createVectorLocations(
+        dictionary,
+        scripts,
+        new Uint32Array([7]),
+        new Int32Array([0]),
+        null,
+        null,
+        null
+    )!;
+    const scriptCallFrame = dictionary.callFrames[dictionary.resolveScriptCallFrameIndex(scripts.get(7)!)];
+    const allocationLocation = dictionary.locations[allocations.nodes[allocations.sourceIdToNode[0]]];
+
+    assert.deepEqual([...result.nodes].map(index => describeLocation(dictionary.locations[index])), [
+        '(root):-1', '(root):-1', 'b:-1', 'b:-1'
+    ]);
+    assert.equal(allocationLocation.callFrame, scriptCallFrame);
+    assert.equal(allocationLocation.scriptOffset, 0);
 });
 
 test('adds no location nodes without sampled script offsets', () => {
