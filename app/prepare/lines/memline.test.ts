@@ -193,6 +193,32 @@ test('classes of allocations keep one lifespan implied by GC epochs from lists o
     assert.equal(events.length, 4);
 });
 
+// IDs with a gap (a lost chunk) are searched for the allocations of a list; a list read in descending order searches
+// again from the start rather than past its allocation
+test.each([
+    { name: 'consecutive', ids: [1, 2, 3, 4, 5, 6], order: 'consecutive', lists: [[2, 5], [3], [1, 6]] },
+    { name: 'with a gap', ids: [1, 2, 3, 7, 8, 9], order: 'ascending', lists: [[2, 8], [3], [1, 9]] },
+    { name: 'with a gap, a list descending', ids: [1, 2, 3, 7, 8, 9], order: 'ascending', lists: [[8, 2], [3], [9, 1]] }
+] as const)('allocations of GC lists take their epochs by IDs $name', async row => {
+    const line = await createAllocationMemline({
+        _cpuproAllocationIds: [...row.ids],
+        _cpuproAllocationIdsOrder: row.order,
+        _cpuproAllocationSizes: new Uint32Array(row.ids.length).fill(16),
+        _cpuproAllocationGcIds: [
+            {
+                [1 << 2 | 1]: Uint32Array.from(row.lists[0]),
+                [2 << 2 | 2]: Uint32Array.from(row.lists[1])
+            },
+            {
+                [3 << 2 | 1]: Uint32Array.from(row.lists[2])
+            }
+        ]
+    });
+    const lifespan = line!.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+
+    assert.deepEqual(entryValues(lifespan), [1, 1, 2, 0, 1, 1]);
+});
+
 test('maps attribute codes to 4-byte indices when a dictionary exceeds 256 entries', () => {
     const typeNames: Record<number, string> = {};
 

@@ -1,5 +1,5 @@
 import { allocTimespan, typeColor } from '../const.js';
-import { intervalRuns, lowerBound } from '../computations/misc.js';
+import { intervalRuns, lowerBound, lowerBoundFrom } from '../computations/misc.js';
 import { asUint32Array } from '../misc/utils.js';
 import { allocationCodeTypes, allocationDictIndices } from './memline-attributes.compute.js';
 import type {
@@ -290,8 +290,19 @@ function fillAllocationGc(
             values[listIds[i] - firstId] = entry;
         }
     } else {
+        let position = 0;
+        let previousId = -1;
+
+        // PERF: A list ascends, so the search of an ID goes on from the position of the ID before it and reads
+        // a few IDs, rather than searching tens of millions of IDs for every allocation of the list
         for (let i = 0; i < listIds.length; i++) {
-            values[lowerBound(ids, listIds[i])] = entry;
+            const id = listIds[i];
+
+            position = id > previousId
+                ? lowerBoundFrom(ids, id, position)
+                : lowerBound(ids, id);
+            values[position] = entry;
+            previousId = id;
         }
     }
 }
