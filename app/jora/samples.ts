@@ -1,4 +1,11 @@
-import { ProfileLine, ProfileLineType, type CompilationOwners, type LineTreeDimension, type ProfileLineAttribute } from '../prepare/lines/types.js';
+import {
+    ProfileLine,
+    ProfileLineType,
+    type AllocationBirthEpochs,
+    type CompilationOwners,
+    type LineTreeDimension,
+    type ProfileLineAttribute
+} from '../prepare/lines/types.js';
 import type { CpuProNode } from '../prepare/types.js';
 import { resolveScopeProfileLine, resolveScopeProfileLineBreakdown, resolveScopeViewport } from './profile.js';
 import { binningRange } from './viewport.js';
@@ -115,11 +122,15 @@ export const methods = {
         return dict.map((entry, index) => ({ entry, count: samplesCount[index], size: samplesTotal[index] }));
     },
     // Counts and totals of the allocations of a population by tuples of the entries of attributes, and by runs too
-    // when runs are among the keys: the compilation owners of the line (rows take the owner) or runs of events
-    // (see eventRuns; rows take the event), null for allocations of no run. A row per tuple with allocations, its
+    // when runs are among the keys: the compilation owners of the line (rows take the owner), the birth epochs of its
+    // allocations (rows take the birthEpoch) or runs of events (see eventRuns; rows take the event), null for
+    // allocations of no run. A row per tuple with allocations, its
     // entries by the names of the attributes apart from the fields of the row; keys take one attribute at least,
     // totals of owners alone are compilationOwnerTotals
-    allocationTupleTotals(keys: (ProfileLineAttribute | CompilationOwners | EventRuns)[], population: Population | PopulationFiltered) {
+    allocationTupleTotals(
+        keys: (ProfileLineAttribute | CompilationOwners | AllocationBirthEpochs | EventRuns)[],
+        population: Population | PopulationFiltered
+    ) {
         const attributes = keys.filter(key => 'keys' in key);
         const runKey = keys.find(key => 'starts' in key) ?? null;
         const rows: Record<string, unknown>[] = [];
@@ -143,7 +154,8 @@ export const methods = {
             return rows;
         }
 
-        // Owners are runs of compilation subjects, which rows take as owners; other runs are runs of events
+        // Owners are runs of compilation subjects, which rows take as owners; birth epochs take their name, other runs
+        // are runs of events
         let runs: IntervalRuns;
         let runName: string;
 
@@ -154,6 +166,9 @@ export const methods = {
                 groups: runKey.subjects
             };
             runName = 'owner';
+        } else if ('name' in runKey) {
+            runs = runKey;
+            runName = runKey.name;
         } else {
             runs = runKey;
             runName = 'event';

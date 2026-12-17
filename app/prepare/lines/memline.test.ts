@@ -82,6 +82,46 @@ test('maps allocation attribute codes to dictionary indices of 1 byte without ch
     assert.deepEqual([...gc], [0, 1 << 2 | 2, 2 << 2 | 1]);
 });
 
+// Markers of the start (epoch 3) and of collections 4-6: none is born after the minor collection 4, which the major
+// one 5 follows. With ID 14 missing, the allocations after its marker are searched; with consecutive IDs from 9,
+// the first allocation is born before the start
+test.each([
+    {
+        title: 'a gap in allocation IDs',
+        ids: [10, 11, 12, 13, 15, 16],
+        order: 'ascending' as const,
+        starts: [0, 2, 2, 4],
+        values: [0, 0, 2, 2, 3, 3]
+    },
+    {
+        title: 'consecutive allocation IDs',
+        ids: [9, 10, 11, 12, 13, 14],
+        order: 'consecutive' as const,
+        starts: [1, 3, 3, 5],
+        values: [-1, 0, 0, 2, 2, 3]
+    }
+])('runs of allocations by birth epochs, a run per marker, follow the last allocation IDs of markers: $title', async row => {
+    const markers = [
+        { epoch: 3, type: 0, lastAllocationId: 9 },
+        { epoch: 4, type: 1, lastAllocationId: 11 },
+        { epoch: 5, type: 2, lastAllocationId: 11 },
+        { epoch: 6, type: 1, lastAllocationId: 13 }
+    ];
+    const line = await createAllocationMemline({
+        _cpuproAllocationSizes: row.ids.map(() => 8),
+        _cpuproAllocationIds: Uint32Array.from(row.ids),
+        _cpuproAllocationIdsOrder: row.order,
+        _cpuproAllocationGcEpochs: markers
+    });
+    const births = line!.allocationBirthEpochs!;
+
+    assert.deepEqual([...births.starts], row.starts);
+    assert.deepEqual([...births.ends], [...row.starts.slice(1), 6]);
+    assert.deepEqual([...births.groups], [0, 1, 2, 3]);
+    assert.equal(births.dict, markers);
+    assert.deepEqual([...births.values], row.values);
+});
+
 // The code types of a memline come from the code types of allocations, the names of the types as V8 tiers are shown
 // and context info: JS code (0) keeps the code type, the VM state OTHER (5) takes its own
 test('a memline takes the code types of allocations by their names and context info', async () => {

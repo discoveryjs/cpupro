@@ -17,6 +17,7 @@ import { stepFractionDigits } from '../misc/time-utils.js';
 import { FilterSet } from '../computations/filter-set.js';
 import { RangeSelection, RangeView } from '../computations/range.js';
 import {
+    createAllocationBirthEpochs,
     createMemlineAllocationCodeTypeAttribute,
     createMemlineAllocationSpaceAttribute,
     createMemlineAllocationTypeAttribute,
@@ -271,6 +272,11 @@ export async function createMemline(
         allocationIds: null,
         firstAllocationId,
         compilationOwners: compilationAttributes.owners,
+        allocationBirthEpochs: createAllocationBirthEpochs(
+            data._cpuproAllocationGcEpochs || null,
+            _cpuproAllocationIds || null,
+            firstAllocationId
+        ),
 
         // Important: The methods MUST be defined outside of the function to avoid retaining
         // the context of this function, which would prevent garbage collection of the temporary data

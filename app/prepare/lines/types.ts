@@ -10,6 +10,7 @@ import { TreeValueBounds } from '../computations/tree-node-bounds';
 import { Population, PopulationFiltered } from '../computations/population';
 import { Profile } from '../profile.mjs';
 import {
+    AllocationGcEpoch,
     CpuProCallFrame,
     CpuProCategory,
     CpuProCompilationSubject,
@@ -100,6 +101,16 @@ export type CompilationOwners = {
     subjects: Uint32Array; // per run: the index of its subject in the dictionary
     dict: CpuProCompilationSubject[];
     readonly values: Int32Array; // per allocation: the index of its subject, -1 out of runs, materialized when read
+};
+// Runs of allocations by their birth epochs, the epochs after collections that markers of the recording give, a run
+// per marker, empty for a collection right after another one
+export type AllocationBirthEpochs = {
+    name: 'birthEpoch';
+    starts: Uint32Array; // per marker: the first allocation born after it
+    ends: Uint32Array;   // per marker: the start of the next one, the end of the allocations after the last one
+    groups: Uint32Array; // per marker: its index
+    dict: AllocationGcEpoch[];
+    readonly values: Int32Array; // per allocation: the index of its marker, materialized when read
 };
 export type ProfileLineAllocationCompilationStageAttribute = {
     name: 'allocationCompilationStage';
@@ -211,6 +222,7 @@ export type ProfileMemline = ProfileLine & {
     allocationIds: Uint32Array | Float64Array | null; // the ID of every allocation, ascending
     firstAllocationId: number | null; // the first of consecutive allocation IDs, null when they aren't consecutive
     compilationOwners: CompilationOwners | null;
+    allocationBirthEpochs: AllocationBirthEpochs | null;
 };
 
 export type GcEpochDictEntry = {

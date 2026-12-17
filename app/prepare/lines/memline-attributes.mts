@@ -1,6 +1,6 @@
 import { allocTimespan, typeColor } from '../const.js';
 import { intervalRuns, lowerBound, lowerBoundFrom } from '../computations/misc.js';
-import { asUint32Array } from '../misc/utils.js';
+import { asUint32Array, createUint32Progression } from '../misc/utils.js';
 import { allocationCodeTypes, allocationDictIndices } from './memline-attributes.compute.js';
 import type {
     AllocationSpaceDictEntry,
@@ -10,6 +10,7 @@ import type {
     ProfileLineAllocationLifespanAttribute,
     ProfileLineAllocationSpaceAttribute,
     ProfileLineAllocationTypeAttribute,
+    AllocationBirthEpochs,
     CompilationOwners,
     ProfileLineAllocationCompilationStageAttribute,
     ProfileLineAttribute,
@@ -596,8 +597,11 @@ export function createMemlineCompilationAttributes(
         }
     }
 
+    // Owners per allocation, the index of the subject of the run of an allocation, for queries and views over allocations
+    const owners = compilationOwners(compilations, starts, ends, ownerDict);
+
     return {
-        owners: defineOwnerValues(compilationOwners(compilations, starts, ends, ownerDict), ids.length),
+        owners: defineRunValues(owners, owners.subjects, ids.length),
         stage: {
             name: 'allocationCompilationStage',
             keys: stages,
@@ -631,23 +635,72 @@ function compilationOwners(
     };
 }
 
-// Owners per allocation, the index of the subject of the run of an allocation and -1 out of runs, for queries and views
-// over allocations: materialized when read and released once no reader holds them
-function defineOwnerValues(owners: Omit<CompilationOwners, 'values'>, allocationCount: number) {
+// Runs of allocations by their birth epochs, a run per marker: allocations of IDs above the last allocation ID of
+// a marker, up to that of the next one, are born after its collection, so the run of a marker starts at the first of
+// them and ends where the run of the next marker starts. An epoch of a collection right after another one, without
+// allocations between them, is an empty run, and its marker stays as the place of the collection
+export function createAllocationBirthEpochs(
+    markers: AllocationGcEpoch[] | null,
+    ids: AllocationIdVector | null,
+    firstId: number | null // the first of consecutive allocation IDs, null when they aren't consecutive
+): AllocationBirthEpochs | null {
+    if (markers === null || ids === null) {
+        return null;
+    }
+
+    const allocationCount = ids.length;
+    // Per marker, the first allocation born after it, plus the end of the allocations
+    const bounds = new Uint32Array(markers.length + 1);
+    let start = 0;
+
+    for (let i = 0; i < markers.length; i++) {
+        const firstBornId = markers[i].lastAllocationId + 1;
+
+        // Consecutive IDs give allocations by their IDs; other IDs are searched on from the epoch before, as markers
+        // ascend
+        if (firstId !== null) {
+            start = Math.min(Math.max(firstBornId - firstId, 0), allocationCount);
+        } else {
+            start = lowerBoundFrom(ids, firstBornId, start);
+        }
+
+        bounds[i] = start;
+    }
+
+    bounds[markers.length] = allocationCount;
+
+    const runs = {
+        name: 'birthEpoch' as const,
+        starts: bounds.subarray(0, markers.length),
+        ends: bounds.subarray(1),
+        groups: createUint32Progression(markers.length),
+        dict: markers
+    };
+
+    return defineRunValues(runs, runs.groups, allocationCount);
+}
+
+// The values of runs of allocations, the group of the run of every allocation, -1 out of runs: materialized when
+// read and released once no reader holds them
+function defineRunValues<T extends { starts: Uint32Array; ends: Uint32Array }>(
+    runs: T,
+    groups: Uint32Array,
+    allocationCount: number
+) {
     let values: WeakRef<Int32Array> | null = null;
 
-    Object.defineProperty(owners, 'values', {
+    Object.defineProperty(runs, 'values', {
         enumerable: true,
         get() {
             let vector = values?.deref();
 
             if (vector === undefined) {
-                const { starts, ends, subjects } = owners;
+                const { starts, ends } = runs;
 
                 vector = new Int32Array(allocationCount).fill(-1);
 
                 for (let i = 0; i < starts.length; i++) {
-                    vector.fill(subjects[i], starts[i], ends[i]);
+                    vector.fill(groups[i], starts[i], ends[i]);
                 }
 
                 values = new WeakRef(vector);
@@ -657,7 +710,7 @@ function defineOwnerValues(owners: Omit<CompilationOwners, 'values'>, allocation
         }
     });
 
-    return owners as CompilationOwners;
+    return runs as T & { readonly values: Int32Array };
 }
 
 // The first allocation ID when IDs are consecutive, so a range of IDs is a range of allocations

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { Population, PopulationFiltered } from '../prepare/computations/population.js';
 import { methods } from './samples.js';
+import { createAllocationBirthEpochs } from '../prepare/lines/memline-attributes.mjs';
 import { createLineFixture, createProfileFixture } from '../../test/fixtures/profile.js';
 import { allocationAttributes, scopeContext } from '../../test/fixtures/lines.js';
 import type { CompilationOwners } from '../prepare/lines/types.js';
@@ -241,6 +242,23 @@ test('tuple totals by event runs take the event of the runs of allocations', asy
         { entries: { allocationLifespan: 'short-lived' }, event: innermost, count: 1, size: 32 },
         { entries: { allocationLifespan: 'alive' }, event: innermost, count: 1, size: 48 },
         { entries: { allocationLifespan: 'long-lived' }, event: outer, count: 1, size: 64 }
+    ]);
+});
+
+// The first two allocations of the fixture are born after the start, the others after a minor collection
+test('tuple totals by birth epochs take the birth epoch of allocations', async () => {
+    const { profile } = await createProfileFixture(allocationAttributes);
+    const line = profile.memline!;
+    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const start = { epoch: 1, type: 0, lastAllocationId: 0 };
+    const minor = { epoch: 2, type: 1, lastAllocationId: 2 };
+    const births = createAllocationBirthEpochs([start, minor], Uint32Array.of(1, 2, 3, 4), 1)!;
+
+    assert.deepEqual(methods.allocationTupleTotals([lifespan, births], line.breakdowns[0].population), [
+        { entries: { allocationLifespan: 'alive' }, birthEpoch: start, count: 1, size: 16 },
+        { entries: { allocationLifespan: 'short-lived' }, birthEpoch: start, count: 1, size: 32 },
+        { entries: { allocationLifespan: 'alive' }, birthEpoch: minor, count: 1, size: 48 },
+        { entries: { allocationLifespan: 'long-lived' }, birthEpoch: minor, count: 1, size: 64 }
     ]);
 });
 
