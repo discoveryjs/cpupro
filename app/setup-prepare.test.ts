@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
 import { test } from 'vitest';
 import prepare from './setup-prepare.mjs';
 import { createRootScope, type Scope } from './jora/scope.js';
 import { viewportRange } from './jora/viewport.js';
 import { subscribeSelectionSync } from './selection-sync.js';
 import { evaluateModule } from '../test/helpers/evaluate-module.js';
-import { decode as decodeHeapSnapshot } from './prepare/formats/heap-snapshot.js';
+import { decode as decodeHeapSnapshot, decodeTraceHeapSnapshots } from './prepare/formats/heap-snapshot.js';
 import { subjectHolderEntries } from './prepare/heap-snapshot-holders.js';
 import { classAllocationSites } from './prepare/heap-snapshot-allocations.js';
 
@@ -526,7 +527,7 @@ test('a heap snapshot beside a trace takes the thread and the scripts of its pro
     assert.deepEqual(holderNames(subjectHolderEntries(located, { kind: 'module', entry: work.module })), [['Foo', 2, 56]]);
 });
 
-// A heap snapshot of a trace's metadata, decoded while the trace is read, of the isolate of its thread
+// A heap snapshot of a trace's metadata, of the isolate of its thread, as a trace converted to typed arrays gives it
 async function metadataHeapSnapshot(text: string, isolate: string) {
     return {
         isolate,
@@ -535,8 +536,22 @@ async function metadataHeapSnapshot(text: string, isolate: string) {
     };
 }
 
+// A heap snapshot of a trace's metadata as a recorder writes it: gzip of its JSON in two base64 chunks of one gzip
+// stream
+function encodedHeapSnapshot(text: string, isolate: string) {
+    const compressed = gzipSync(text);
+    const half = compressed.length >> 1;
+
+    return {
+        isolate,
+        targets: [{ type: 'worker', url: isolate + '.js' }],
+        encoding: 'gzip+base64',
+        chunks: [compressed.subarray(0, half), compressed.subarray(half)].map(bytes => bytes.toString('base64'))
+    };
+}
+
 // Heap snapshots in a trace's metadata, each of the isolate of its thread, are given decoded: a snapshot takes
-// the thread of its isolate whatever their order; a snapshot that failed to decode, or still encoded, is ignored
+// the thread of its isolate whatever their order; a snapshot still encoded, of a trace not converted, is ignored
 // with a diagnostic
 test('heap snapshots of trace metadata take the threads of their isolates', async () => {
     const profileEvents = (tid: number, isolate: string) => {
@@ -557,7 +572,6 @@ test('heap snapshots of trace metadata take the threads of their isolates', asyn
             heapSnapshots: [
                 await metadataHeapSnapshot(heapSnapshotText, 'worker'),
                 await metadataHeapSnapshot(locatedHeapSnapshotText, 'main'),
-                { isolate: 'main', decodeError: 'Error: incorrect header check' },
                 { isolate: 'main', encoding: 'gzip+base64', chunks: ['H4sI'] }
             ]
         }
@@ -576,10 +590,38 @@ test('heap snapshots of trace metadata take the threads of their isolates', asyn
         [worker.nodes.length, main.nodes.length],
         [JSON.parse(heapSnapshotText).snapshot.node_count, JSON.parse(locatedHeapSnapshotText).snapshot.node_count]
     );
-    assert.deepEqual(ignored, [
-        { isolate: 'main', error: 'Error: incorrect header check' },
-        { isolate: 'main', encoding: 'gzip+base64' }
-    ]);
+    assert.deepEqual(ignored, [{ isolate: 'main', encoding: 'gzip+base64' }]);
+});
+
+// A trace is converted to typed arrays before it's written so: an encoded snapshot of its metadata takes its decoded
+// snapshot in place of its chunks, the strings as their bytes and offsets, and is taken as given; chunks that fail
+// to decode are kept, with their error
+test('heap snapshots of trace metadata converted to typed arrays', async () => {
+    const base = { pid: 1, tid: 2, ts: 100, ph: 'P', cat: 'profile', id: 'capture', name: 'Profile' };
+    const trace = {
+        traceEvents: [{ ...base, args: { data: { startTime: 100, isolate: 'main' } } }],
+        metadata: {
+            heapSnapshots: [
+                encodedHeapSnapshot(heapSnapshotText, 'main'),
+                { isolate: 'worker', encoding: 'gzip+base64', chunks: ['bm90IGd6aXA='] }
+            ]
+        }
+    };
+    const errors = await decodeTraceHeapSnapshots(trace);
+    const [converted, failed] = trace.metadata.heapSnapshots as Record<string, unknown>[];
+    const { strings } = converted.heapSnapshot as { strings: { bytes: unknown; starts: unknown } };
+
+    assert.deepEqual(Object.keys(converted).sort(), ['heapSnapshot', 'isolate', 'targets']);
+    assert.ok(strings.bytes instanceof Uint8Array && strings.starts instanceof Uint32Array);
+    assert.deepEqual(errors.map(error => error.isolate), ['worker']);
+    assert.deepEqual(failed.chunks, ['bm90IGd6aXA=']);
+
+    const data = await prepareData(trace);
+    const [heapSnapshot] = data.heapSnapshots;
+
+    assert.equal(data.heapSnapshots.length, 1);
+    assert.equal(heapSnapshot.thread.isolate, 'main');
+    assert.equal(heapSnapshot.objects[1].name, 'Foo');
 });
 
 // Allocations of a capture alive in a heap snapshot of its isolate are paired with the IDs of their objects: the string

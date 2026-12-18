@@ -33,7 +33,7 @@ export type V8HeapSnapshot = {
     };
     nodes: HeapSnapshotTable;
     edges: HeapSnapshotTable;
-    strings: HeapSnapshotStrings | string[];
+    strings: HeapSnapshotStrings | HeapSnapshotStringBytes | string[];
     // The thread of the snapshot in a dataset of profiles, as a profile names its thread
     _pid?: number;
     _tid?: number;
@@ -76,13 +76,12 @@ export type HeapSnapshotTarget = {
 export type HeapSnapshotEncoding = 'gzip+base64';
 
 // A heap snapshot of a trace's metadata, of the isolate its V8 events name, with the DevTools targets of the isolate:
-// the snapshot itself, as the encoding of traces decodes it while the trace is read (see app/encodings/chromium-trace.ts)
-// or a trace written so gives it; or the error of its decoding; or encoded, as a recorder writes it
+// encoded as a recorder writes it, or the snapshot itself, as a trace converted to typed arrays (jsonxl) gives it;
+// a trace is converted by decodeTraceHeapSnapshots()
 export type MetadataHeapSnapshot = {
     isolate: string;
     targets?: HeapSnapshotTarget[];
     heapSnapshot?: V8HeapSnapshot;
-    decodeError?: string;
     encoding?: HeapSnapshotEncoding;
     chunks?: string[];
 };
@@ -114,6 +113,25 @@ export function isHeapSnapshot(data: unknown): data is V8HeapSnapshot {
     );
 }
 
+// The strings of a snapshot written with typed arrays (jsonxl): the bytes of the strings section and the offsets
+// of the strings, the fields of HeapSnapshotStrings, which decodes a string when it's taken
+export type HeapSnapshotStringBytes = {
+    bytes: Uint8Array;
+    starts: Uint32Array;
+};
+
+function heapSnapshotStringTable(strings: V8HeapSnapshot['strings']): HeapSnapshotStringTable {
+    if (Array.isArray(strings)) {
+        return new HeapSnapshotStringArray(strings);
+    }
+
+    if (strings instanceof HeapSnapshotStrings) {
+        return strings;
+    }
+
+    return new HeapSnapshotStrings(strings.bytes, strings.starts);
+}
+
 export function extractFromHeapSnapshot(data: V8HeapSnapshot): UniformHeapSnapshot {
     const { snapshot, nodes, edges, strings, _pid: pid, _tid: tid, ...sections } = data;
 
@@ -121,9 +139,7 @@ export function extractFromHeapSnapshot(data: V8HeapSnapshot): UniformHeapSnapsh
         snapshot,
         nodes,
         edges,
-        strings: Array.isArray(strings)
-            ? new HeapSnapshotStringArray(strings)
-            : strings,
+        strings: heapSnapshotStringTable(strings),
         sections,
         pid: typeof pid === 'number'
             ? pid
@@ -138,7 +154,7 @@ export function extractFromHeapSnapshot(data: V8HeapSnapshot): UniformHeapSnapsh
 
 // The heap snapshots of a trace object, normalized: in the columns form beside its events, each of the thread its _pid
 // and _tid name (e.g. jsonxl with a TypedArray per field); and in its metadata, each of an isolate, given decoded.
-// A snapshot of the metadata still encoded wasn't decoded while the trace was read, and isn't decoded here
+// A snapshot of the metadata still encoded, of a trace not converted, isn't decoded here
 export function extractTraceHeapSnapshots(data: unknown, diagnose: Diagnose) {
     const { heapSnapshots, metadata } = data as { heapSnapshots?: unknown; metadata?: { heapSnapshots?: unknown } };
     const columnsSnapshots = Array.isArray(heapSnapshots)
@@ -162,8 +178,6 @@ export function extractTraceHeapSnapshots(data: unknown, diagnose: Diagnose) {
 
         if (typeof isolate !== 'string') {
             diagnose('warn', 'Ignored a heap snapshot of trace metadata of no isolate');
-        } else if (entry.decodeError !== undefined) {
-            diagnose('warn', 'Ignored a heap snapshot of trace metadata failed to decode', { isolate, error: entry.decodeError });
         } else if (isHeapSnapshot(heapSnapshot)) {
             result.push({
                 ...extractFromHeapSnapshot(heapSnapshot),
@@ -206,6 +220,39 @@ function bytesOfBase64(base64: Uint8Array | string) {
         : textDecoder.decode(base64);
 
     return (Uint8Array as unknown as { fromBase64(base64: string): Uint8Array }).fromBase64(text);
+}
+
+// Converts the encoded heap snapshots of a trace object's metadata into snapshots of typed arrays, as a trace written
+// with them (jsonxl) gives them: an entry takes its snapshot in place of its encoding and chunks, the strings as their
+// bytes and offsets. Snapshots are decoded one at a time; an entry whose chunks fail to decode keeps them, and its
+// error is given
+export async function decodeTraceHeapSnapshots(data: unknown) {
+    const { metadata } = data as { metadata?: { heapSnapshots?: unknown } };
+    const entries: Partial<MetadataHeapSnapshot>[] = Array.isArray(metadata?.heapSnapshots)
+        ? metadata.heapSnapshots
+        : [];
+    const errors: { isolate: unknown; error: string }[] = [];
+
+    for (const entry of entries) {
+        const { encoding, chunks } = entry;
+
+        if (encoding === undefined || !Array.isArray(chunks)) {
+            continue;
+        }
+
+        try {
+            const heapSnapshot = await decodeHeapSnapshotChunks(chunks, encoding);
+            const { bytes, starts } = heapSnapshot.strings as HeapSnapshotStrings;
+
+            entry.heapSnapshot = { ...heapSnapshot, strings: { bytes, starts } };
+            delete entry.encoding;
+            delete entry.chunks;
+        } catch (error) {
+            errors.push({ isolate: entry.isolate, error: String(error) });
+        }
+    }
+
+    return errors;
 }
 
 // Decoding of a stream of a heap snapshot (an encoding, see app/encodings.js)
