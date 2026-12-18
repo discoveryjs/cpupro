@@ -4,7 +4,11 @@ import type { ProfileMemline } from './lines/types.js';
 import type { HeapSnapshot } from './heap-snapshot.js';
 import type { CpuProLocation } from './types.js';
 import { NO_NODE } from './heap-snapshot-graph.js';
-import { linkHeapSnapshotAllocations, subjectAllocatedObjects } from './heap-snapshot-allocations.js';
+import {
+    groupHeapSnapshotAllocations,
+    linkHeapSnapshotAllocations,
+    subjectAllocatedObjects
+} from './heap-snapshot-allocations.js';
 
 // A memline of allocations by their IDs, consecutive or not, with pairs of allocation IDs and object IDs
 function memlineOf(allocationIds: number[], pairs: [number, number][], consecutive: boolean) {
@@ -76,13 +80,19 @@ test('the objects a site allocated: a retained size counted once under another o
             locations: { tree: { dictionary: [siteA, siteB], nodes: [0, 1] }, sampleToNode: Uint32Array.of(0, 1) }
         }]
     };
+    const nodeClasses = Uint32Array.of(0, 1, 2, 1, 2, 1, 1);
+    const links = {
+        memline: memline as unknown as ProfileMemline,
+        nodes: Uint32Array.of(1, 2, 2, 4, 5, 6),
+        allocations: Uint32Array.of(0, 1, 2, 3, 4, 5)
+    };
     const snapshot = {
-        allocations: { memline, nodes: Uint32Array.of(1, 2, 2, 4, 5, 6), allocations: Uint32Array.of(0, 1, 2, 3, 4, 5) },
+        allocations: groupHeapSnapshotAllocations(links, nodeClasses, 3),
         nodes: { columns: { self_size: Uint32Array.of(0, 10, 20, 30, 40, 50, 60) } },
         dominators: Uint32Array.of(NO_NODE, 0, 1, 0, 3, 0, NO_NODE),
         retainedSizes: Float64Array.of(210, 30, 20, 70, 40, 50, 60),
         nodeHolders: Uint32Array.of(0, 2, 2, 0, 0, 0, 1),
-        nodeClasses: Uint32Array.of(0, 1, 2, 1, 2, 1, 1),
+        nodeClasses,
         holders: ['(root)', '(unknown)', 'f'],
         classes: ['(synthetic)', 'Foo', '(string)']
     } as unknown as HeapSnapshot;

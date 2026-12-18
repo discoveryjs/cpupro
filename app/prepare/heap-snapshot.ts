@@ -15,7 +15,11 @@ import {
     type InheritedValues
 } from './heap-snapshot-graph.js';
 import { classRetainingPaths, createClassTree, type HeapSnapshotClassTree } from './heap-snapshot-class-tree.js';
-import { linkHeapSnapshotAllocations, type HeapSnapshotAllocations } from './heap-snapshot-allocations.js';
+import {
+    groupHeapSnapshotAllocations,
+    linkHeapSnapshotAllocations,
+    type HeapSnapshotAllocations
+} from './heap-snapshot-allocations.js';
 import type { ProfileMemline } from './lines/types.js';
 import {
     FUNCTION_HOLDERS,
@@ -76,9 +80,15 @@ export class HeapSnapshot {
         );
 
         heapSnapshot.holderTrees = await createSampledTreeSet(dictionary, heapSnapshot.holderTree, work);
-        heapSnapshot.allocations = await work('link objects to allocations', () =>
+        const links = await work('link objects to allocations', () =>
             linkThreadAllocations(heapSnapshot)
         );
+
+        if (links !== null) {
+            heapSnapshot.allocations = await work('group links by locations and classes', () =>
+                groupHeapSnapshotAllocations(links, heapSnapshot.nodeClasses, heapSnapshot.classes.length)
+            );
+        }
 
         return heapSnapshot;
     }

@@ -4,16 +4,31 @@ import type { HeapSnapshotHolder } from './heap-snapshot-holders.js';
 import type { ProfileMemline } from './lines/types.js';
 import type { CpuProCallFrame, CpuProCategory, CpuProLocation, CpuProModule, CpuProPackage } from './types.js';
 import { NO_NODE } from './heap-snapshot-graph.js';
-import { countingSort } from './misc/utils.js';
+import { countingSort, createUint32Progression } from './misc/utils.js';
 
 // The links of a heap snapshot's objects to their allocations: the allocations a capture of the snapshot's thread
 // recorded and found alive in the snapshot, paired with the IDs of their objects, the IDs of nodes. An allocation
 // links one object; an object may link several allocations, e.g. a string normalized into another. Objects of no
 // link were allocated before the capture or out of its sight, e.g. the backing stores of array buffers
-export type HeapSnapshotAllocations = {
+export type HeapSnapshotAllocationLinks = {
     memline: ProfileMemline;
     nodes: Uint32Array; // per link: its node, ascending
     allocations: Uint32Array; // per link: the index of its allocation in the memline
+};
+
+// The links with their groups by the locations of their allocations and by the classes of their objects, so a view
+// of a location or a class reads its links alone. A location key is the index of the location in the locations
+// of links, 0 for an unknown one
+export type HeapSnapshotAllocations = HeapSnapshotAllocationLinks & {
+    locations: (CpuProLocation | null)[];
+    linksByLocation: HeapSnapshotLinkGroups;
+    linksByClass: HeapSnapshotLinkGroups;
+};
+
+// Links grouped by keys: the links of a key are links[starts[key]] to links[starts[key + 1] - 1], in their order
+export type HeapSnapshotLinkGroups = {
+    starts: Uint32Array;
+    links: Uint32Array;
 };
 
 // The objects of a class by the sites of their allocations, the most of their self size first; an object of several
@@ -58,7 +73,7 @@ const NO_ALLOCATION = 0xffffffff;
 export function linkHeapSnapshotAllocations(
     nodeIds: HeapSnapshotColumn,
     memline: ProfileMemline
-): HeapSnapshotAllocations | null {
+): HeapSnapshotAllocationLinks | null {
     const pairs = memline.allocationHeapObjectIds;
 
     if (pairs === null) {
@@ -235,44 +250,100 @@ export function lowerBound(values: ArrayLike<number>, value: number) {
 }
 
 
-// The locations of allocations by the location breakdown of their memline; allocations of a memline of no location
-// breakdown are of unknown locations
-export function allocationLocations(memline: ProfileMemline): (allocation: number) => CpuProLocation | null {
+// The location keys of allocations by the location breakdown of their memline: the key of a location is its index
+// in the dictionary of the breakdown's tree plus 1, 0 is an unknown location, the key of every allocation of a memline
+// of no location breakdown
+function allocationLocationKeys(memline: ProfileMemline) {
     const breakdown = memline.breakdowns.find(breakdown => breakdown.kind === 'location');
     const locations = breakdown?.locations;
 
     if (breakdown === undefined || !locations) {
-        return () => null;
+        return {
+            locations: [null],
+            keyOf: () => 0
+        };
     }
 
     const { tree, sampleToNode } = locations;
     const { samples } = breakdown.population;
 
-    return allocation => tree.dictionary[tree.nodes[sampleToNode[samples[allocation]]]];
+    return {
+        locations: [null, ...tree.dictionary],
+        keyOf: (allocation: number) => tree.nodes[sampleToNode[samples[allocation]]] + 1
+    };
+}
+
+// The locations of allocations by the location breakdown of their memline
+export function allocationLocations(memline: ProfileMemline): (allocation: number) => CpuProLocation | null {
+    const { locations, keyOf } = allocationLocationKeys(memline);
+
+    return allocation => locations[keyOf(allocation)];
+}
+
+// PERF: Views of a location (and its function, module, package, category) and of a class read the links of their
+// groups, rather than a pass over every link per view, hundreds of ms over 12M links
+export function groupHeapSnapshotAllocations(
+    links: HeapSnapshotAllocationLinks,
+    nodeClasses: Uint32Array,
+    classCount: number
+): HeapSnapshotAllocations {
+    const { memline, nodes, allocations } = links;
+    const { locations, keyOf } = allocationLocationKeys(memline);
+    const linkCount = nodes.length;
+    const locationKeys = new Uint32Array(linkCount);
+    const classKeys = new Uint32Array(linkCount);
+    const allLinks = createUint32Progression(linkCount);
+
+    for (let link = 0; link < linkCount; link++) {
+        locationKeys[link] = keyOf(allocations[link]);
+        classKeys[link] = nodeClasses[nodes[link]];
+    }
+
+    return {
+        ...links,
+        locations,
+        linksByLocation: groupLinks(allLinks, locationKeys, locations.length),
+        linksByClass: groupLinks(allLinks, classKeys, classCount)
+    };
+}
+
+function groupLinks(links: Uint32Array, keys: Uint32Array, keyCount: number): HeapSnapshotLinkGroups {
+    const starts = new Uint32Array(keyCount + 1);
+
+    for (let i = 0; i < keys.length; i++) {
+        starts[keys[i] + 1]++;
+    }
+
+    for (let key = 0; key < keyCount; key++) {
+        starts[key + 1] += starts[key];
+    }
+
+    return {
+        starts,
+        links: countingSort(links, keys, keyCount)
+    };
 }
 
 export function classAllocationSites(snapshot: HeapSnapshot, nodeClass: number): HeapSnapshotAllocationSites {
-    const { nodeClasses } = snapshot;
     const objectsOfClass = snapshot.classes[nodeClass];
     const selfSizes = snapshot.nodes.columns.self_size;
     const sites = new Map<CpuProLocation | null, HeapSnapshotAllocationSite>();
     const linked = { count: 0, selfSize: 0 };
 
     if (snapshot.allocations !== null) {
-        const { memline, nodes, allocations } = snapshot.allocations;
+        const { memline, nodes, allocations, linksByClass } = snapshot.allocations;
         const locationOf = allocationLocations(memline);
+        const start = linksByClass.starts[nodeClass];
+        const end = linksByClass.starts[nodeClass + 1];
 
-        for (let link = 0; link < nodes.length; link++) {
+        // the links of a class keep the order of nodes, so the links of an object are side by side
+        for (let i = start; i < end; i++) {
+            const link = linksByClass.links[i];
             const node = nodes[link];
-
-            if (nodeClasses[node] !== nodeClass) {
-                continue;
-            }
-
             const allocation = allocations[link];
             const location = locationOf(allocation);
             const selfSize = selfSizes[node];
-            const firstLink = link === 0 || nodes[link - 1] !== node;
+            const firstLink = i === start || nodes[linksByClass.links[i - 1]] !== node;
             let site = sites.get(location);
 
             if (site === undefined) {
@@ -314,20 +385,21 @@ export function subjectAllocatedObjects(
         return null;
     }
 
-    const { memline, nodes, allocations } = snapshot.allocations;
-    const locationOf = allocationLocations(memline);
+    const { nodes, locations, linksByLocation } = snapshot.allocations;
     const selfSizes = snapshot.nodes.columns.self_size;
-    const subjectNodes: number[] = [];
+    const subjectNodes = new Set<number>();
 
-    for (let link = 0; link < nodes.length; link++) {
-        const node = nodes[link];
-        const location = locationOf(allocations[link]);
-        const ofSubject = location !== null && locationOfSubject(location, subject);
-        const lastNode = subjectNodes[subjectNodes.length - 1];
+    // the links of the locations of the subject, an unknown location (key 0) is of no subject; an object
+    // of several allocations is of the subject once
+    for (let key = 1; key < locations.length; key++) {
+        if (!locationOfSubject(locations[key]!, subject)) {
+            continue;
+        }
 
-        // an object of several allocations is of the subject once
-        if (ofSubject && node !== lastNode) {
-            subjectNodes.push(node);
+        const end = linksByLocation.starts[key + 1];
+
+        for (let i = linksByLocation.starts[key]; i < end; i++) {
+            subjectNodes.add(nodes[linksByLocation.links[i]]);
         }
     }
 
@@ -338,12 +410,11 @@ export function subjectAllocatedObjects(
     let selfSize = 0;
     let retainedSize = 0;
 
-    for (let i = 0; i < subjectNodes.length; i++) {
-        nodeStates[subjectNodes[i]] = SUBJECT;
+    for (const node of subjectNodes) {
+        nodeStates[node] = SUBJECT;
     }
 
-    for (let i = 0; i < subjectNodes.length; i++) {
-        const node = subjectNodes[i];
+    for (const node of subjectNodes) {
         const holder = nodeHolders[node];
         const nodeClass = nodeClasses[node];
         const nodeSelfSize = selfSizes[node];
@@ -372,7 +443,7 @@ export function subjectAllocatedObjects(
     }
 
     return {
-        count: subjectNodes.length,
+        count: subjectNodes.size,
         selfSize,
         retainedSize,
         holders: [...holders.values()].sort((a, b) => b.selfSize - a.selfSize),
