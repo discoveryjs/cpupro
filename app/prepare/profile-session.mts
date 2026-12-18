@@ -95,17 +95,13 @@ export function createProfileSession(rawSession: UniformProfilingSession, dict: 
         });
     }
 
-    // A heap snapshot takes the thread of its isolate or the thread it names, a snapshot of no thread takes a thread
-    // of its own
+    // A heap snapshot takes the thread of its isolate, a snapshot of no known isolate takes a thread of its own
     for (const rawHeapSnapshot of rawSession.heapSnapshots ?? []) {
         const { isolate } = rawHeapSnapshot;
-        const threadId = resolveThreadId(rawHeapSnapshot.pid, rawHeapSnapshot.tid);
         const isolateThread = isolate !== null
             ? threads.find(thread => thread.isolate === isolate)
             : undefined;
-        const thread = isolateThread ??
-            (threadId ? threadsMap.get(threadId) : null) ??
-            createThread(rawHeapSnapshot.pid, rawHeapSnapshot.tid);
+        const thread = isolateThread ?? createThread(null, null);
 
         heapSnapshots.push({
             thread,

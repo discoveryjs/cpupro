@@ -16,32 +16,6 @@ export function computeFirstEdges(edgeCounts: ArrayLike<number>, nodeCount: numb
     return firstEdges;
 }
 
-// The edges to every node, the edges to a node in the order of their owners: per node the index of its first
-// retainer, then the number of retainers, and the edges of retainers
-export function computeRetainers(toNodes: Uint32Array, nodeCount: number) {
-    const firstRetainers = new Uint32Array(nodeCount + 1);
-    const retainerEdges = new Uint32Array(toNodes.length);
-
-    for (let i = 0; i < toNodes.length; i++) {
-        firstRetainers[toNodes[i] + 1]++;
-    }
-
-    for (let i = 0; i < nodeCount; i++) {
-        firstRetainers[i + 1] += firstRetainers[i];
-    }
-
-    const nextRetainers = firstRetainers.slice(0, nodeCount);
-
-    for (let i = 0; i < toNodes.length; i++) {
-        retainerEdges[nextRetainers[toNodes[i]]++] = i;
-    }
-
-    return {
-        firstRetainers,
-        retainerEdges
-    };
-}
-
 // The node of an edge: the last node whose first edge isn't after it
 export function edgeOwner(firstEdges: Uint32Array, edge: number) {
     let low = 0;
@@ -250,93 +224,6 @@ export function computeDominatorTree(
         dominators,
         retainedSizes
     };
-}
-
-// Values inherited by a given dominator tree, see InheritedValues
-export function inheritValues(dominators: Uint32Array, inherited: InheritedValues) {
-    inheritHolders(dominators, inherited.holders, inherited.unheld);
-    inheritGroup(dominators, inherited.groups, inherited.inheritedGroup);
-    inheritPaths(dominators, inherited.keys, inherited.paths, inherited.nodePaths);
-}
-
-// A node's path is the path of its dominator and its key: a path of dominators up to a node with a path takes paths
-// from it down. The root's path is 0, nodes out of reach (no dominator but the root) have no path
-function inheritPaths(dominators: Uint32Array, keys: ArrayLike<number>, paths: KeyPaths, nodePaths: Uint32Array) {
-    const path = new Uint32Array(dominators.length);
-
-    nodePaths.fill(NO_PATH);
-
-    if (nodePaths.length > 0) {
-        nodePaths[0] = 0;
-    }
-
-    for (let i = 0; i < dominators.length; i++) {
-        let length = 0;
-        let node = i;
-
-        while (nodePaths[node] === NO_PATH && dominators[node] !== NO_NODE) {
-            path[length++] = node;
-            node = dominators[node];
-        }
-
-        let parentPath = nodePaths[node];
-
-        while (length > 0 && parentPath !== NO_PATH) {
-            const child = path[--length];
-
-            parentPath = paths.child(parentPath, keys[child]);
-            nodePaths[child] = parentPath;
-        }
-    }
-}
-
-// A node without a holder (`unheld`) takes the holder of its nearest dominator with one. A path of dominators up to
-// a held node takes its holder at once
-function inheritHolders(dominators: Uint32Array, holders: Uint32Array, unheld: number) {
-    const path = new Uint32Array(dominators.length);
-
-    for (let i = 0; i < dominators.length; i++) {
-        let length = 0;
-        let node = i;
-
-        while (holders[node] === unheld && dominators[node] !== NO_NODE) {
-            path[length++] = node;
-            node = dominators[node];
-        }
-
-        const holder = holders[node];
-
-        while (length > 0) {
-            holders[path[--length]] = holder;
-        }
-    }
-}
-
-// A node takes a group of its nearest dominator in it: a path of dominators up to a node of the group or the root
-// takes its group at once, a node out of the group is checked once, flagged as seen by the bit above the groups
-function inheritGroup(dominators: Uint32Array, groups: Uint8Array, group: number) {
-    const seen = 0x80;
-    const path = new Uint32Array(dominators.length);
-
-    for (let i = 0; i < dominators.length; i++) {
-        let length = 0;
-        let node = i;
-
-        while ((groups[node] & (group | seen)) === 0 && dominators[node] !== NO_NODE) {
-            path[length++] = node;
-            node = dominators[node];
-        }
-
-        const mark = groups[node] & group;
-
-        while (length > 0) {
-            groups[path[--length]] |= mark | seen;
-        }
-    }
-
-    for (let i = 0; i < groups.length; i++) {
-        groups[i] &= ~seen;
-    }
 }
 
 // Shortest paths of strong edges from the root, in one breadth-first pass: per node the number of edges on a shortest

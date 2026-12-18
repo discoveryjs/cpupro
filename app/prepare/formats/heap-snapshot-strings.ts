@@ -59,20 +59,3 @@ export class HeapSnapshotStrings implements HeapSnapshotStringTable {
         return values;
     }
 }
-
-// The strings of a snapshot decoded as an array of strings, e.g. from jsonxl
-export class HeapSnapshotStringArray implements HeapSnapshotStringTable {
-    readonly values: string[];
-
-    constructor(values: string[]) {
-        this.values = values;
-    }
-
-    get length() {
-        return this.values.length;
-    }
-
-    get(index: number) {
-        return this.values[index];
-    }
-}

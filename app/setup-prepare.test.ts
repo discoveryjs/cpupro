@@ -331,21 +331,6 @@ test('a heap snapshot is a session of a thread with the snapshot and no profiles
     );
     assert.deepEqual(heapSnapshot.nodeClasses, new Uint32Array([9, 10, 2]));
     assert.deepEqual(heapSnapshot.retainedSizes, new Float64Array([56, 32, 24]));
-    assert.deepEqual(heapSnapshot.retainers.retainerEdges, new Uint32Array([0, 1, 2]));
-});
-
-// A snapshot with its dominator tree takes it rather than computing one
-test('a heap snapshot with columns of dominators and retained sizes takes them', async () => {
-    const decoded = await decodeHeapSnapshot(bytesOf(heapSnapshotText));
-    const retainedSizes = new Float64Array([100, 50, 24]);
-
-    decoded.nodes.columns.dominator = new Uint32Array([0xFFFFFFFF, 0, 1]);
-    decoded.nodes.columns.retained_size = retainedSizes;
-
-    const heapSnapshot = (await prepareData(decoded)).heapSnapshots[0];
-
-    assert.equal(heapSnapshot.retainedSizes, retainedSizes);
-    assert.deepEqual(heapSnapshot.dominators, new Uint32Array([0xFFFFFFFF, 0, 1]));
 });
 
 // An object is made when read, with its references by their names, an element's or a hidden edge's by its index
@@ -372,18 +357,6 @@ test('objects of a heap snapshot and their references', async () => {
         { type: 'element', name: 0, from: 1, to: 2 }
     ]);
     assert.deepEqual(objects[0].retainers, []);
-});
-
-// A snapshot written with a TypedArray per field and decoded with strings as an array (e.g. jsonxl) is taken as is
-test('a heap snapshot decoded with columns and an array of strings', async () => {
-    const decoded = await decodeHeapSnapshot(bytesOf(heapSnapshotText));
-    const strings = decoded.strings.values;
-    const heapSnapshot = (await prepareData({ ...decoded, strings })).heapSnapshots[0];
-
-    assert.equal(heapSnapshot.nodes.columns.self_size, decoded.nodes.columns.self_size);
-    assert.equal(heapSnapshot.edges.columns.to_node, decoded.edges.columns.to_node);
-    assert.equal(heapSnapshot.strings.get(3), 'text');
-    assert.equal(heapSnapshot.strings.values, strings);
 });
 
 // A root holding an object of a script constructor, which holds a string, and holding the script, its URL and
@@ -494,26 +467,25 @@ test('objects of a heap snapshot by their holders, of a class', async () => {
     assert.deepEqual(holders(), [['(root)', 3, 66], ['Foo', 2, 56]]);
 });
 
-// A snapshot of the thread of a profile, written without the script objects of locations: Foo's location takes
+// A snapshot of the isolate of a profile, written without the script objects of locations: Foo's location takes
 // the profile's script by its id, and the call frame of the profile at its line and column holds Foo and its string
-test('a heap snapshot beside a trace takes the thread and the scripts of its profile', async () => {
+test('a heap snapshot of trace metadata takes the thread and the scripts of its profile', async () => {
     const snapshot = JSON.parse(locatedHeapSnapshotText);
 
     snapshot.snapshot.meta.location_fields = ['object_index', 'script_id', 'line', 'column'];
     snapshot.locations = [6, 1, 0, 0];
 
     const base = { pid: 1, tid: 2, ts: 100, ph: 'P', cat: 'profile', id: 'first' };
-    const heapSnapshot = await decodeHeapSnapshot(bytesOf(JSON.stringify(snapshot)));
     const data = await prepareData({
         traceEvents: [
-            { ...base, name: 'Profile', args: { data: { startTime: 100 } } },
+            { ...base, name: 'Profile', args: { data: { startTime: 100, isolate: 'main' } } },
             {
                 ...base,
                 name: 'ProfileChunk',
                 args: { data: { endTime: 140, cpuProfile: { nodes: cpuNodes, samples: [2, 2, 2] }, timeDeltas: [10, 10, 10] } }
             }
         ],
-        heapSnapshots: [{ ...heapSnapshot, _pid: 1, _tid: 2 }]
+        metadata: { heapSnapshots: [await metadataHeapSnapshot(JSON.stringify(snapshot), 'main')] }
     });
     const [profile] = data.profiles;
     const work = profile.callFrames.find(callFrame => callFrame.name === 'work')!;
@@ -665,7 +637,7 @@ test('objects of a heap snapshot of trace metadata link their allocations', asyn
 
 // An inline script starts at line 3, column 4 of its document: the profile and the snapshot give Foo's position
 // in the document, 3:6, while the call frame and the holder take it in the script, 0:2, so the call frame holds Foo
-test('a heap snapshot beside a trace takes the positions of holders in the scripts of the profile', async () => {
+test('a heap snapshot of trace metadata takes the positions of holders in the scripts of the profile', async () => {
     const snapshot = JSON.parse(locatedHeapSnapshotText);
 
     snapshot.snapshot.meta.location_fields = ['object_index', 'script_id', 'line', 'column'];
@@ -676,7 +648,6 @@ test('a heap snapshot beside a trace takes the positions of holders in the scrip
         ? { ...node, callFrame: { ...node.callFrame, lineNumber: 3, columnNumber: 6 } }
         : node
     );
-    const heapSnapshot = await decodeHeapSnapshot(bytesOf(JSON.stringify(snapshot)));
     const data = await prepareData({
         traceEvents: [
             {
@@ -688,14 +659,14 @@ test('a heap snapshot beside a trace takes the positions of holders in the scrip
                 ts: 50,
                 args: { data: { scriptId: 1, url: '/script.js', lineOffset: 3, columnOffset: 4 } }
             },
-            { ...base, name: 'Profile', args: { data: { startTime: 100 } } },
+            { ...base, name: 'Profile', args: { data: { startTime: 100, isolate: 'main' } } },
             {
                 ...base,
                 name: 'ProfileChunk',
                 args: { data: { endTime: 140, cpuProfile: { nodes, samples: [2, 2, 2] }, timeDeltas: [10, 10, 10] } }
             }
         ],
-        heapSnapshots: [{ ...heapSnapshot, _pid: 1, _tid: 2 }]
+        metadata: { heapSnapshots: [await metadataHeapSnapshot(JSON.stringify(snapshot), 'main')] }
     });
     const [profile] = data.profiles;
     const work = profile.callFrames.find(callFrame => callFrame.name === 'work')!;

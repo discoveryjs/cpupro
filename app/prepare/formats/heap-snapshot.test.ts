@@ -251,18 +251,12 @@ test('an incomplete snapshot is rejected', async () => {
 
 // Chunks of an encoded snapshot are whole base64 texts of parts of one gzip stream, given as strings or as the bytes
 // of their text; the snapshot is the one of the stream's JSON
-test('a heap snapshot decoded from base64 chunks of one gzip stream, as strings or bytes', async () => {
+test('a heap snapshot decoded from base64 chunks of one gzip stream', async () => {
     const snapshot = createHeapSnapshot([9, 1, 1, 0, 1, 0, 3, 2, 7, 16, 0, 0], [2, 2, 6], ['<dummy>', '', 'Foo']);
     const compressed = gzipSync(JSON.stringify(snapshot));
     const third = Math.ceil(compressed.length / 3);
-    const parts = [0, 1, 2].map(i => compressed.subarray(i * third, (i + 1) * third).toString('base64'));
-    async function* chunks() {
-        yield parts[0];
-        yield new TextEncoder().encode(parts[1]);
-        yield parts[2];
-    }
-
-    const decoded = await decodeHeapSnapshotChunks(chunks(), 'gzip+base64');
+    const chunks = [0, 1, 2].map(i => compressed.subarray(i * third, (i + 1) * third).toString('base64'));
+    const decoded = await decodeHeapSnapshotChunks(chunks, 'gzip+base64');
 
     assert.deepEqual(Array.from(decoded.nodes.columns.id), [1, 7]);
     assert.equal(decoded.strings.get(decoded.nodes.columns.name[1] as number), 'Foo');

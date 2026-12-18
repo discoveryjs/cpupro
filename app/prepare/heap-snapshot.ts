@@ -10,8 +10,6 @@ import {
     computeShortestPaths,
     computeDominatorTree,
     computeFirstEdges,
-    computeRetainers,
-    inheritValues,
     KeyPaths,
     NO_PATH,
     type InheritedValues
@@ -60,7 +58,7 @@ export type HeapSnapshotClass = {
 
 // A snapshot of the heap of a thread: its nodes (objects of the heap) and edges (references between them) by the
 // fields of the snapshot's meta, the strings they name, the other sections of the snapshot, and the classes of nodes.
-// The graph of the nodes (first edges, retainers, the dominator tree and retained sizes, distances from the root)
+// The graph of the nodes (first edges, the dominator tree and retained sizes, distances from the root)
 // is computed when read and kept with the snapshot. PERF: The graph takes seconds over tens of millions of nodes,
 // while the classes, which the views of a snapshot start with, take tens of ms.
 // The functions of the snapshot's locations are the holders of objects, in modules of the session's dictionary;
@@ -107,7 +105,6 @@ export class HeapSnapshot {
     allocations: HeapSnapshotAllocations | null = null; // the links of objects to allocations of the thread's capture
 
     #firstEdges: Uint32Array | null = null;
-    #retainers: ReturnType<typeof computeRetainers> | null = null;
     #dominatorTree: {
         dominators: Uint32Array;
         retainedSizes: Float64Array;
@@ -173,7 +170,6 @@ export class HeapSnapshot {
 
         exposeGetters(this, HeapSnapshot.prototype, [
             'firstEdges',
-            'retainers',
             'dominators',
             'retainedSizes',
             'nodeHolders',
@@ -197,15 +193,6 @@ export class HeapSnapshot {
         }
 
         return this.#firstEdges;
-    }
-
-    // The edges to every node: firstRetainers per node, then retainerEdges
-    get retainers() {
-        if (this.#retainers === null) {
-            this.#retainers = computeRetainers(this.edges.columns.to_node as Uint32Array, this.nodes.length);
-        }
-
-        return this.#retainers;
     }
 
     // Per node: its immediate dominator, NO_NODE for the root and nodes out of reach of strong edges
@@ -298,27 +285,7 @@ export class HeapSnapshot {
         return this.#shortestPaths;
     }
 
-    // A snapshot may come with its dominator tree, the columns of the immediate dominator of every node (its index,
-    // NO_NODE for the root and nodes out of reach) and its retained size
     #getDominatorTree() {
-        const { dominator, retained_size: retainedSize } = this.nodes.columns;
-
-        if (this.#dominatorTree === null && dominator !== undefined && retainedSize !== undefined) {
-            const inherited = this.#inheritedValues();
-
-            inheritValues(dominator as Uint32Array, inherited);
-            this.#dominatorTree = {
-                dominators: dominator as Uint32Array,
-                retainedSizes: retainedSize instanceof Float64Array
-                    ? retainedSize
-                    : Float64Array.from(retainedSize),
-                holders: inherited.holders,
-                groups: inherited.groups,
-                paths: inherited.paths,
-                nodePaths: inherited.nodePaths
-            };
-        }
-
         if (this.#dominatorTree === null) {
             const inherited = this.#inheritedValues();
             const { dominators, retainedSizes } = computeDominatorTree(

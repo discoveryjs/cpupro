@@ -489,7 +489,7 @@ export function extractFromChromiumPerformanceProfile(
     const sourceMapByUrlDuplicates = new Set<string>();
     const sourceMapBySourceMapUrl = new Map<string, ProfileSourceMap>();
 
-    // Heap snapshots of the trace object, beside its events or in its metadata
+    // Heap snapshots of the trace object's metadata
     const heapSnapshots = extractTraceHeapSnapshots(events, diagnose);
 
     // JSON Object Format
