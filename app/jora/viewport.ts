@@ -30,8 +30,10 @@ export function timestampExtent(line: Pick<ProfileLine, 'axisStart' | 'axisEnd'>
     };
 }
 
-export function lineViewport(line: ViewportLine): Range {
-    const ranges = line.viewport.selection.ranges;
+// The range a selection of the line requests, its viewport unless another is given (its window, its zoom); the bounds of
+// the viewport without a request
+export function lineViewport(line: ViewportLine, viewport = line.viewport): Range {
+    const ranges = viewport.selection.ranges;
 
     if (ranges) {
         const { start } = lineExtent(line);
@@ -48,7 +50,7 @@ export function lineViewport(line: ViewportLine): Range {
 // The range displayed by timelines: the zoom within the viewport, the viewport itself without a zoom request
 export function lineZoom(line: ZoomLine): Range {
     return line.zoom.selection.ranges
-        ? lineViewport({ ...line, viewport: line.zoom })
+        ? lineViewport(line, line.zoom)
         : lineViewport(line);
 }
 
@@ -106,7 +108,7 @@ export function setLineZoom(line: ZoomLine, range: Range) {
 
 // The range of histogram data: the line's window, which contains the zoom
 export function lineWindow(line: WindowLine): Range {
-    return lineViewport({ ...line, viewport: line.window });
+    return lineViewport(line, line.window);
 }
 
 // The view rejects a viewport that isn't a finite ordered range

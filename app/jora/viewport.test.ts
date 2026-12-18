@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import jora from 'jora';
-import { methods, binningRange, rangeBins, setLineZoom, subscribeLineZoom, timestampExtent } from './viewport.js';
+import {
+    methods,
+    binningRange,
+    lineWindow,
+    lineZoom,
+    rangeBins,
+    setLineZoom,
+    subscribeLineZoom,
+    timestampExtent
+} from './viewport.js';
 import { createLineFixture, denseValues, joinSession } from '../../test/fixtures/profile.js';
 
 const query = jora.setup({ methods });
@@ -183,6 +192,19 @@ test.each([
     line.zoom.selection.setRanges(zoom && [zoom]);
 
     assert.deepEqual(query('lineZoom()')(line), displayed);
+});
+
+test('the displayed range and the window read no other data of the line, as vectors a memline makes when read', async () => {
+    const { line } = await createZoomLine();
+    let reads = 0;
+
+    line.zoom.selection.setRange(120, 140);
+
+    const expected = [lineZoom(line), lineWindow(line)];
+
+    Object.defineProperty(line, 'allocationIds', { enumerable: true, get: () => reads++ });
+    assert.deepEqual([lineZoom(line), lineWindow(line)], expected);
+    assert.equal(reads, 0);
 });
 
 test('changes of the viewport and of the zoom are followed until unsubscribed', async () => {
