@@ -115,7 +115,8 @@ export const methods = {
 
     // Birth epochs as intervals of the scope line's axis, marks of the collections between them: the range of a run on
     // the memline, or of the events its allocations map to on another line; none when the mapping isn't monotonic. An
-    // epoch without allocations, a collection right after another, is a point at the start of the next epoch
+    // epoch without allocations, a collection right after another, is a point at the start of the next epoch, or after
+    // the last allocation
     allocationBirthEpochIntervals() {
         const scopeLine = resolveScopeProfileLine(null, this.context);
         const line = resolveScopeProfileLine('memline', this.context) as ProfileMemline | null;
@@ -139,14 +140,16 @@ export const methods = {
         const position = (event: number) => event < cumulative.length
             ? origin + cumulative[event]
             : origin + cumulativeEnd;
-        // The first axis event of allocations, past the axis events after the last allocation, and the end of the axis
-        // events of their last allocation
-        const axisStart = (allocation: number) => mapping === null || allocation === mapping.targets.length
-            ? allocation
-            : mapping.targets[allocation];
+        // The end of the axis events of allocations up to one, and the first axis event of an allocation; past the last
+        // allocation, where its axis events end
         const axisEnd = (allocationEnd: number) => mapping === null
             ? allocationEnd
             : mapping.targets[allocationEnd - 1] + 1;
+        const axisStart = (allocation: number) => mapping === null
+            ? allocation
+            : allocation < mapping.targets.length
+                ? mapping.targets[allocation]
+                : axisEnd(allocation);
         const intervals: ({ marker: (typeof epochs.dict)[number] } & Range)[] = [];
 
         for (let i = 0; i < epochs.starts.length; i++) {

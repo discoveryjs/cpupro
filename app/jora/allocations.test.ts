@@ -89,13 +89,14 @@ test('birth epochs are intervals of the scope axis: runs on the memline, the eve
     Object.assign(line, { allocationBirthEpochs: epochs });
     assert.deepEqual(intervals(memlineContext), [[10, 0, 0], [11, 0, 3], [12, 3, 3], [13, 3, 12], [14, 12, 12]]);
 
-    // A timeline of samples at 125, 135 and 145 to 150, an allocation mapped to every sample
+    // A timeline of samples at 125, 135 and 145 to 150, the last allocations mapped to the second sample: the last
+    // epoch is after the last allocation, not at the end of the timeline
     const timelineContext = await createContext();
-    const { source } = await createMappedSource(timelineContext.scope.line);
+    const { source } = await createMappedSource(timelineContext.scope.line, undefined, Uint32Array.of(0, 1, 1));
 
     Object.assign(source, { allocationBirthEpochs: epochs });
     Object.assign(timelineContext.scope.profile, { memline: source });
-    assert.deepEqual(intervals(timelineContext), [[10, 125, 125], [11, 125, 135], [12, 135, 135], [13, 135, 150], [14, 150, 150]]);
+    assert.deepEqual(intervals(timelineContext), [[10, 125, 125], [11, 125, 135], [12, 135, 135], [13, 135, 145], [14, 145, 145]]);
 });
 
 test('allocation attribute rows take dictionary order, entry colors and whole-line totals', async () => {
