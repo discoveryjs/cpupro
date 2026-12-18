@@ -576,6 +576,7 @@
 .page-default .allocation-epochs-table {
     grid-column: 1 / 4;
     position: relative;
+    z-index: 1;
     margin: 4px 0 8px 22px;
     background-color: var(--discovery-background-color);
 }
