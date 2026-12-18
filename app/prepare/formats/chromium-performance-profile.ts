@@ -34,9 +34,11 @@ export type ChromiumTraceEventsMetadata = {
     allocationVectors?: AllocationVectorEntry[];
 };
 // The jsonxl trace layout moves ProfileChunk allocation vectors into metadata, leaving null
-// in the chunks: one vector per producer (pid and tid of the chunk events) and name, e.g.
-// "allocationSamples.ids" or "allocationGc.9", holding the concatenation over the producer's chunks
+// in the chunks: one vector per producer and name, e.g. "allocationSamples.ids" or "allocationGc.9", holding
+// the concatenation over the producer's chunks in trace order. The producer is the isolate of the chunks, which
+// several threads may emit, or the pid and tid of the chunk events when chunks name no isolate
 type AllocationVectorEntry = {
+    isolate?: string;
     pid: number;
     tid: number;
     name: string;
@@ -674,7 +676,7 @@ export function extractFromChromiumPerformanceProfile(
 
                 if (allocationSamples?.ids === null || (allocationGc && Object.values(allocationGc).includes(null))) {
                     // jsonxl: the chunk's vectors are in metadata, the chunk supplies dictionaries only
-                    profileData.allocationVectorProducers.add(`${event.pid}:${event.tid}`);
+                    profileData.allocationVectorProducers.add(chunk.isolate ?? `${event.pid}:${event.tid}`);
                 } else {
                     // decoding replaces the encoded vectors in the trace, which releases JSON strings early
                     if (allocationSamples) {
@@ -837,8 +839,13 @@ export function extractFromChromiumPerformanceProfile(
             } else if (stored === undefined) {
                 diagnose('warn', 'Ignoring allocation data with vectors missing in metadata', { pid, tid, producers });
             } else {
+                // a producer of no GC lists has none, as chunks of no allocationGc give none
+                const hasGcLists = Object.keys(stored.gc).length > 0;
+
                 allocationVectors = stored.vectors;
-                allocationGcs = [stored.gc];
+                allocationGcs = hasGcLists
+                    ? [stored.gc]
+                    : [];
             }
         } else if (allocationChunks.length > 0) {
             allocationVectors = concatAllocationSegments(profileData.allocationSegments, diagnose);
@@ -989,8 +996,8 @@ function groupAllocationVectorsByProducer(entries: AllocationVectorEntry[] = [])
     const encodedByProducer = new Map<string, { samples: Record<string, unknown>; gc: AllocationGc }>();
     const decodedByProducer = new Map<string, { vectors: AllocationSampleVectors; gc: AllocationIdsByGc }>();
 
-    for (const { pid, tid, name, data } of entries) {
-        const producer = `${pid}:${tid}`;
+    for (const { isolate, pid, tid, name, data } of entries) {
+        const producer = isolate ?? `${pid}:${tid}`;
         let encoded = encodedByProducer.get(producer);
 
         if (encoded === undefined) {

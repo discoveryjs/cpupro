@@ -1710,45 +1710,71 @@ test('allocation vectors of detached chunks are taken from metadata by producer 
     assert.equal(profile._cpuproAllocationGcIds![0][9].buffer, gcIds.buffer);
 });
 
-test.each([
-    {
-        title: 'missing in metadata',
-        producers: [1],
-        stored: [9],
-        message: 'Ignoring allocation data with vectors missing in metadata',
-        details: { pid: 1, tid: 2, producers: ['1:2'] }
-    },
-    {
-        title: 'of several producers',
-        producers: [1, 3],
-        stored: [9, 1, 3],
-        message: 'Ignoring allocation data with metadata vectors of several producers',
-        details: { pid: 1, tid: 2, producers: ['1:2', '3:2'] }
-    }
-])('detached allocation vectors $title are reported instead of being dropped silently', row => {
-    // chunks of producers in other processes are routed to the capture by its isolate
-    const producerChunk = (pid: number) => profileChunk(pid, 2, {
+// Chunks of producers in other processes are routed to the capture by its isolate
+function isolateProducerChunk(pid: number) {
+    return profileChunk(pid, 2, {
         isolate: 'target',
         allocationSamples: detachedAllocationSamples({ 1: 'OBJECT' }),
         allocationGc: { 9: null }
     });
-    const storedIds = (pid: number) => metadataVector(pid, 2, 'allocationSamples.ids', new Int32Array([1]));
+}
+
+function isolateCaptureEvents(producers: number[]) {
+    return [
+        {
+            ...capture,
+            name: 'Profile',
+            args: { data: { startTime: 0, isolate: 'target' } }
+        },
+        profileChunk(1, 2, { cpuProfile: { nodes: [], samples: [1] }, timeDeltas: [10] }),
+        ...producers.map(isolateProducerChunk)
+    ];
+}
+
+test('detached allocation vectors missing in metadata are reported instead of being dropped silently', () => {
     const { diagnostics, diagnose } = createDiagnosticsCollector();
     const session = extractFromChromiumPerformanceProfile({
-        traceEvents: [
-            {
-                ...capture,
-                name: 'Profile',
-                args: { data: { startTime: 0, isolate: 'target' } }
-            },
-            profileChunk(1, 2, { cpuProfile: { nodes: [], samples: [1] }, timeDeltas: [10] }),
-            ...row.producers.map(producerChunk)
-        ],
-        metadata: { allocationVectors: row.stored.map(storedIds) }
+        traceEvents: isolateCaptureEvents([1]),
+        metadata: { allocationVectors: [metadataVector(9, 2, 'allocationSamples.ids', new Int32Array([1]))] }
     }, diagnose);
 
     assert.deepEqual(publishedAllocations(session.profiles[0]), {});
-    assert.deepEqual(diagnosticEntries(diagnostics), [[row.message, row.details]]);
+    assert.deepEqual(diagnosticEntries(diagnostics), [[
+        'Ignoring allocation data with vectors missing in metadata',
+        { pid: 1, tid: 2, producers: ['target'] }
+    ]]);
+});
+
+// Several threads emit the chunks of an isolate; its vectors are stored once, concatenated in trace order
+test('detached allocation vectors of several producer threads of an isolate are taken by the isolate', () => {
+    const ids = new Int32Array([1, 2]);
+    const session = extractFromChromiumPerformanceProfile({
+        traceEvents: isolateCaptureEvents([1, 3]),
+        metadata: {
+            allocationVectors: [
+                { ...metadataVector(1, 2, 'allocationSamples.ids', ids), isolate: 'target' },
+                { ...metadataVector(1, 2, 'allocationGc.9', new Int32Array([2])), isolate: 'target' }
+            ]
+        }
+    });
+    const profile = session.profiles[0];
+
+    assert.equal((profile._cpuproAllocationIds as Uint32Array).buffer, ids.buffer);
+    assert.deepEqual(profile._cpuproAllocationGcIds, [{ 9: new Uint32Array([2]) }]);
+});
+
+// Chunks of an isolate without allocationGc have no GC lists in metadata, as their segments give none
+test('detached allocation vectors of a producer of no GC lists give no GC lists', () => {
+    const session = extractFromChromiumPerformanceProfile({
+        traceEvents: isolateCaptureEvents([1]).map(event => event.args?.data?.allocationGc
+            ? { ...event, args: { data: { ...event.args.data, allocationGc: undefined } } }
+            : event),
+        metadata: {
+            allocationVectors: [{ ...metadataVector(1, 2, 'allocationSamples.ids', new Int32Array([1, 2])), isolate: 'target' }]
+        }
+    });
+
+    assert.equal(session.profiles[0]._cpuproAllocationGcIds, undefined);
 });
 
 test('reports extraction problems to the provided diagnose instead of the console', () => {
