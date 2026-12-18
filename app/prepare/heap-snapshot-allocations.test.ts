@@ -46,6 +46,17 @@ test.each([
     assert.deepEqual(pairs, [[9, 11], [9, 15], [3, 10], [7, 13], [11, 14]]);
 });
 
+// V8 gives the objects of its heap odd IDs and native nodes even ones; a pair names a node of either kind, an ID
+// beyond the nodes or between them names none
+test('pairs link nodes of odd and even IDs, and no node for an ID of none', () => {
+    const nodeIds = Uint32Array.of(1, 4, 3, 8, 7);
+    const memline = memlineOf([10, 11, 12, 13, 14], [[10, 4], [11, 99], [12, 8], [13, 2], [14, 5]], true);
+    const links = linkHeapSnapshotAllocations(nodeIds, memline)!;
+
+    assert.deepEqual(Array.from(links.nodes), [1, 3]);
+    assert.deepEqual(Array.from(links.allocations), [0, 2]);
+});
+
 test('a memline without pairs links no objects', () => {
     const memline = { ...memlineOf([10], [], true), allocationHeapObjectIds: null };
 

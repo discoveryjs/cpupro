@@ -4,7 +4,7 @@ import type { HeapSnapshotHolder } from './heap-snapshot-holders.js';
 import type { ProfileMemline } from './lines/types.js';
 import type { CpuProCallFrame, CpuProCategory, CpuProLocation, CpuProModule, CpuProPackage } from './types.js';
 import { NO_NODE } from './heap-snapshot-graph.js';
-import { countingSort, createUint32Progression } from './misc/utils.js';
+import { countingSort } from './misc/utils.js';
 
 // The links of a heap snapshot's objects to their allocations: the allocations a capture of the snapshot's thread
 // recorded and found alive in the snapshot, paired with the IDs of their objects, the IDs of nodes. An allocation
@@ -52,9 +52,9 @@ export type HeapSnapshotAllocatedObjects = {
 
 const NO_ALLOCATION = 0xffffffff;
 
-// PERF: The IDs of nodes ascend but for a few hundred descents over tens of millions of nodes, so the pairs ordered
-// by object IDs are merged with the nodes, a binary search at a descent: ~80 ms over 25M nodes against ~300 ms
-// of a hash lookup per node. Pairs are ordered by a radix sort of their IDs
+// PERF: A pair names the node of its object ID through a table of nodes by IDs, and the links are ordered by nodes
+// by a counting sort: ~0.3 s over 12M pairs and 20M nodes, against ~1.4 s of pairs sorted by IDs and merged with
+// the nodes, whose IDs ascend in runs that overlap
 export function linkHeapSnapshotAllocations(
     nodeIds: HeapSnapshotColumn,
     memline: ProfileMemline
@@ -66,16 +66,103 @@ export function linkHeapSnapshotAllocations(
     }
 
     const pairAllocations = resolvePairAllocations(memline, pairs.allocationIds);
-    const latest = latestPairs(pairAllocations);
-    const byObjectId = orderByUint32(latest, pairs.heapObjectIds);
-    const { nodes, links } = mergeNodes(nodeIds, pairs.heapObjectIds, byObjectId);
-    const allocations = new Uint32Array(links.length);
+    const latest = latestPairs(pairAllocations, memline.values.length);
+    const pairNodes = resolvePairNodes(nodeIds, pairs.heapObjectIds, latest);
+    const linked = linkedPairs(latest, pairNodes);
+    const byNode = countingSort(linked, pairNodes, nodeIds.length);
 
-    for (let i = 0; i < links.length; i++) {
-        allocations[i] = pairAllocations[links[i]];
+    return {
+        memline,
+        nodes: valuesAt(pairNodes, byNode),
+        allocations: valuesAt(pairAllocations, byNode)
+    };
+}
+
+// Per pair: the node of its object, NO_NODE for a pair not taken or of an object out of the snapshot
+function resolvePairNodes(nodeIds: HeapSnapshotColumn, objectIds: Uint32Array, pairs: Uint32Array) {
+    const nodeOf = nodesById(nodeIds);
+    const result = new Uint32Array(objectIds.length).fill(NO_NODE);
+
+    for (let i = 0; i < pairs.length; i++) {
+        const pair = pairs[i];
+
+        result[pair] = nodeOf(objectIds[pair]);
     }
 
-    return { memline, nodes, allocations };
+    return result;
+}
+
+// The pairs of objects in the snapshot, in their order
+function linkedPairs(pairs: Uint32Array, pairNodes: Uint32Array) {
+    const result = new Uint32Array(pairs.length);
+    let count = 0;
+
+    for (let i = 0; i < pairs.length; i++) {
+        const pair = pairs[i];
+
+        if (pairNodes[pair] !== NO_NODE) {
+            result[count] = pair;
+            count++;
+        }
+    }
+
+    return result.subarray(0, count);
+}
+
+// The values at the indices, in their order
+function valuesAt(values: Uint32Array, indices: Uint32Array) {
+    const result = new Uint32Array(indices.length);
+
+    for (let i = 0; i < indices.length; i++) {
+        result[i] = values[indices[i]];
+    }
+
+    return result;
+}
+
+// The node of an object ID, NO_NODE for an ID of no node. V8 numbers the objects of its heap with odd IDs, which
+// the pairs name, and native and synthetic nodes with even ones (HeapObjectsMap): odd IDs are found in a table
+// by their offset from the least of them, even ones in a map, so an ID of either kind is found
+function nodesById(nodeIds: HeapSnapshotColumn) {
+    let minOddId = Infinity;
+    let maxOddId = -1;
+
+    for (let node = 0; node < nodeIds.length; node++) {
+        const id = nodeIds[node];
+
+        if (id % 2 === 1) {
+            minOddId = Math.min(minOddId, id);
+            maxOddId = Math.max(maxOddId, id);
+        }
+    }
+
+    const tableSize = maxOddId < 0
+        ? 0
+        : (maxOddId - minOddId) / 2 + 1;
+    const oddNodes = new Uint32Array(tableSize).fill(NO_NODE);
+    const evenNodes = new Map<number, number>();
+
+    for (let node = 0; node < nodeIds.length; node++) {
+        const id = nodeIds[node];
+
+        if (id % 2 === 1) {
+            oddNodes[(id - minOddId) / 2] = node;
+        } else {
+            evenNodes.set(id, node);
+        }
+    }
+
+    return (id: number) => {
+        if (id % 2 === 0) {
+            return evenNodes.get(id) ?? NO_NODE;
+        }
+
+        const slot = (id - minOddId) / 2;
+
+        return slot >= 0 && slot < tableSize
+            ? oddNodes[slot]
+            : NO_NODE;
+    };
 }
 
 // Per pair: the index of its allocation in the memline, NO_ALLOCATION for an allocation the memline lacks
@@ -109,82 +196,24 @@ function resolvePairAllocations(memline: ProfileMemline, allocationIds: Uint32Ar
 }
 
 // The pairs of allocations the memline has, an allocation by its latest pair, since an allocation comes again only
-// when the IDs of objects were reset
-function latestPairs(pairAllocations: Uint32Array) {
-    const byAllocation = orderByUint32(createUint32Progression(pairAllocations.length), pairAllocations);
-    const result = new Uint32Array(byAllocation.length);
+// when the IDs of objects were reset: the pairs are scanned from the last one, an allocation taken once, and keep
+// their order
+function latestPairs(pairAllocations: Uint32Array, allocationCount: number) {
+    const taken = new Uint8Array(allocationCount);
+    const result = new Uint32Array(pairAllocations.length);
     let count = 0;
 
-    for (let i = 0; i < byAllocation.length; i++) {
-        const pair = byAllocation[i];
+    for (let pair = pairAllocations.length - 1; pair >= 0; pair--) {
         const allocation = pairAllocations[pair];
-        const nextAllocation = i + 1 < byAllocation.length
-            ? pairAllocations[byAllocation[i + 1]]
-            : NO_ALLOCATION;
 
-        // pairs of an allocation keep their order, the last one is the latest
-        if (allocation !== NO_ALLOCATION && allocation !== nextAllocation) {
+        if (allocation !== NO_ALLOCATION && taken[allocation] === 0) {
+            taken[allocation] = 1;
             result[count] = pair;
             count++;
         }
     }
 
-    return result.subarray(0, count);
-}
-
-// Indices in a stable ascending order of their 32-bit values, by a counting sort of 16-bit digits
-function orderByUint32(indices: Uint32Array, values: Uint32Array) {
-    const keys = new Uint32Array(values.length);
-
-    for (let i = 0; i < values.length; i++) {
-        keys[i] = values[i] & 0xffff;
-    }
-
-    const lowDigitOrder = countingSort(indices, keys, 0x10000);
-
-    for (let i = 0; i < values.length; i++) {
-        keys[i] = values[i] >>> 16;
-    }
-
-    return countingSort(lowDigitOrder, keys, 0x10000);
-}
-
-// The links of nodes to the pairs of their IDs, in the order of nodes
-function mergeNodes(nodeIds: HeapSnapshotColumn, objectIds: Uint32Array, byObjectId: Uint32Array) {
-    const pairCount = byObjectId.length;
-    const sortedIds = new Float64Array(pairCount);
-    const nodes = new Uint32Array(pairCount);
-    const links = new Uint32Array(pairCount);
-    let count = 0;
-    let cursor = 0;
-
-    for (let i = 0; i < pairCount; i++) {
-        sortedIds[i] = objectIds[byObjectId[i]];
-    }
-
-    for (let node = 0; node < nodeIds.length; node++) {
-        const id = nodeIds[node];
-
-        if (node > 0 && id < nodeIds[node - 1]) {
-            cursor = lowerBound(sortedIds, id);
-        }
-
-        while (cursor < pairCount && sortedIds[cursor] < id) {
-            cursor++;
-        }
-
-        while (cursor < pairCount && sortedIds[cursor] === id) {
-            nodes[count] = node;
-            links[count] = byObjectId[cursor];
-            count++;
-            cursor++;
-        }
-    }
-
-    return {
-        nodes: nodes.slice(0, count),
-        links: links.subarray(0, count)
-    };
+    return result.subarray(0, count).reverse();
 }
 
 // The first index of a value not less than the given one in ascending values
