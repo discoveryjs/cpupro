@@ -12,6 +12,7 @@ import {
     type V8HeapSnapshot
 } from './heap-snapshot.js';
 import { SLICE_SIZE } from './heap-snapshot.compute.js';
+import type { HeapSnapshotStrings } from './heap-snapshot-strings.js';
 import { createHeapSnapshot, heapSnapshotEdgeTypes, heapSnapshotNodeTypes } from '../../../test/fixtures/heap-snapshot.js';
 
 type JsonSnapshot = Record<string, unknown> & {
@@ -145,11 +146,20 @@ function assertDecoded(decoded: HeapSnapshotColumns, json: JsonSnapshot) {
         nodes: meta.node_types,
         edges: meta.edge_types
     };
-    const decodedString = (_: unknown, index: number) => decoded.strings.get(index);
+    const { strings } = decoded;
 
     assert.deepEqual(decoded.snapshot, json.snapshot);
-    assert.deepEqual(decoded.strings.values, json.strings);
-    assert.deepEqual(Array.from({ length: decoded.strings.length }, decodedString), json.strings);
+
+    // the strings of the standard form are taken as they are
+    if (Array.isArray(strings)) {
+        assert.deepEqual(strings, json.strings);
+    } else {
+        const table = strings as HeapSnapshotStrings;
+        const decodedString = (_: unknown, index: number) => table.get(index);
+
+        assert.deepEqual(table.values, json.strings);
+        assert.deepEqual(Array.from({ length: table.length }, decodedString), json.strings);
+    }
 
     for (const name of Object.keys(json)) {
         if (name === 'snapshot' || name === 'strings') {
@@ -281,7 +291,7 @@ test.each([
     }
 });
 
-// A converter writes a snapshot of trace metadata in the standard form in the columns form, the strings as bytes
+// A converter writes a snapshot of trace metadata in the standard form in the columns form, with its strings
 test('a heap snapshot of trace metadata in the standard form is converted to the columns form', async () => {
     const json = currentLayout();
     const entry: Record<string, unknown> = { isolate: 'main', heapSnapshot: currentLayout() };
@@ -291,9 +301,7 @@ test('a heap snapshot of trace metadata in the standard form is converted to the
 
     assert.deepEqual(errors, []);
     assert.deepEqual(converted.nodes, decoded.nodes);
-    assert.deepEqual(Object.keys(converted.strings), ['bytes', 'starts']);
-    assert.deepEqual(converted.strings.bytes, decoded.strings.bytes);
-    assert.deepEqual(converted.strings.starts, decoded.strings.starts);
+    assert.deepEqual(converted.strings, json.strings);
 });
 
 test('an incomplete snapshot is rejected', async () => {

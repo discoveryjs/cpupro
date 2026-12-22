@@ -1,6 +1,6 @@
 import { getIterableFromStream, getReadableStreamFromSource } from '@discoveryjs/discovery/lib/core/utils/web-stream.js';
 import type { Diagnose } from '../diagnostics.js';
-import { HeapSnapshotStrings, heapSnapshotStringsOf, type HeapSnapshotStringTable } from './heap-snapshot-strings.js';
+import { HeapSnapshotStringArray, HeapSnapshotStrings, type HeapSnapshotStringTable } from './heap-snapshot-strings.js';
 import {
     createSliceBuffer,
     scanApiOf,
@@ -18,8 +18,8 @@ import {
 // records of a section of numbers by their fields; fields and sections differ between V8 versions.
 // A snapshot comes in the standard form, V8's sections with the values of a section of numbers in a row
 // (an array of numbers or a typed array) and the strings as an array, or in the columns form the parser decodes
-// and a converter derives from the standard one (heapSnapshotColumns): a table of columns per section of numbers,
-// the strings as the bytes of their section
+// and a converter derives from the standard one (heapSnapshotColumns): a table of columns per section of numbers.
+// The parser keeps the strings as the bytes of their section, the standard form as an array
 export type V8HeapSnapshotMeta = {
     node_fields: string[];
     node_types: (string | string[])[];
@@ -46,7 +46,7 @@ export type HeapSnapshotColumns = {
     snapshot: V8HeapSnapshot['snapshot'];
     nodes: HeapSnapshotTable;
     edges: HeapSnapshotTable;
-    strings: HeapSnapshotStrings | HeapSnapshotStringBytes;
+    strings: string[] | HeapSnapshotStrings | HeapSnapshotStringBytes;
     [section: string]: unknown;
 };
 // The values of a section's records in a row, as V8 writes them; a field of the "node" type holds the offset
@@ -132,18 +132,12 @@ function isVector(section: unknown): section is HeapSnapshotVector {
 }
 
 // The columns form of a snapshot: a section of numbers in a row is split into columns by its fields, as the parser
-// splits it, the strings of an array are written as the bytes of their section. Sections in the columns form are
-// taken as they are.
-// PERF: A snapshot of tens of millions of objects and millions of strings takes over a second to split, a converted
-// trace in the columns form takes none
+// splits it. Sections in the columns form and the strings are taken as they are.
+// PERF: A snapshot of tens of millions of objects takes about a second to split, a converted trace in the columns
+// form takes none
 export function heapSnapshotColumns(data: V8HeapSnapshot): HeapSnapshotColumns {
     const { meta } = data.snapshot;
-    const result: Record<string, unknown> = {
-        ...data,
-        strings: Array.isArray(data.strings)
-            ? heapSnapshotStringsOf(data.strings)
-            : data.strings
-    };
+    const result: Record<string, unknown> = { ...data };
 
     for (const name of Object.keys(sectionFields)) {
         const section = data[name];
@@ -260,6 +254,10 @@ export type HeapSnapshotStringBytes = {
 };
 
 function heapSnapshotStringTable(strings: HeapSnapshotColumns['strings']): HeapSnapshotStringTable {
+    if (Array.isArray(strings)) {
+        return new HeapSnapshotStringArray(strings);
+    }
+
     if (strings instanceof HeapSnapshotStrings) {
         return strings;
     }
@@ -333,9 +331,9 @@ function bytesOfBase64(base64: string) {
 }
 
 // Converts the heap snapshots of a trace object's metadata into the columns form, as a trace written with typed arrays
-// (jsonxl) gives them: an encoded entry takes its decoded snapshot in place of its encoding and chunks, a snapshot
-// in the standard form takes its columns form; the strings go as their bytes and offsets. Snapshots are converted one
-// at a time; an entry whose chunks fail to decode keeps them, and its error is given
+// (jsonxl) gives them: an encoded entry takes its decoded snapshot in place of its encoding and chunks, the strings
+// as their bytes and offsets; a snapshot in the standard form takes its columns form, with its strings. Snapshots are
+// converted one at a time; an entry whose chunks fail to decode keeps them, and its error is given
 export async function decodeTraceHeapSnapshots(data: unknown) {
     const { metadata } = data as { metadata?: { heapSnapshots?: unknown } };
     const entries: Partial<MetadataHeapSnapshot>[] = Array.isArray(metadata?.heapSnapshots)
@@ -347,7 +345,7 @@ export async function decodeTraceHeapSnapshots(data: unknown) {
         const { encoding, chunks, heapSnapshot } = entry;
 
         if (isHeapSnapshot(heapSnapshot)) {
-            entry.heapSnapshot = withStringBytes(heapSnapshotColumns(heapSnapshot));
+            entry.heapSnapshot = heapSnapshotColumns(heapSnapshot);
             continue;
         }
 
@@ -368,7 +366,7 @@ export async function decodeTraceHeapSnapshots(data: unknown) {
 }
 
 function withStringBytes(heapSnapshot: HeapSnapshotColumns): HeapSnapshotColumns {
-    const { bytes, starts } = heapSnapshot.strings;
+    const { bytes, starts } = heapSnapshot.strings as HeapSnapshotStrings;
 
     return {
         ...heapSnapshot,
