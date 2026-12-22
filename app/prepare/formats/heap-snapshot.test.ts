@@ -206,14 +206,21 @@ test.each([
     }
 });
 
-test('values out of u32 range make Float64Array columns, enumerations take bytes', async () => {
-    const decoded = await decodeBytes(snapshotBytes(currentLayout()), 7);
+// A column of negative integers in i32 range is Int32Array, as V8 writes scope ids and element indices
+test('values out of u32 range make Int32Array columns in i32 range, Float64Array otherwise, enumerations take bytes', async () => {
+    const json = currentLayout();
+
+    json.scope_uses = [-2, 0, -3, 3000000000];
+
+    const decoded = await decodeBytes(snapshotBytes(json), 7);
     const tracking = await decodeBytes(snapshotBytes(trackingLayout()), 7);
 
     assert.deepEqual(decoded.nodes.columns.self_size, new Float64Array([0, 32, 5000000000]));
     assert.deepEqual(decoded.nodes.columns.type, new Uint8Array([9, 3, 3]));
     assert.deepEqual(decoded.edges.columns.to_node, new Uint32Array([1, 2, 2]));
-    assert.deepEqual((decoded.scopes as HeapSnapshotTable).columns.scope_id, new Float64Array([-1, 3]));
+    assert.deepEqual((decoded.scopes as HeapSnapshotTable).columns.scope_id, new Int32Array([-1, 3]));
+    assert.deepEqual((decoded.scope_uses as HeapSnapshotTable).columns.declaring_scope_id, new Int32Array([-2, -3]));
+    assert.deepEqual((decoded.scope_uses as HeapSnapshotTable).columns.slot_index, new Uint32Array([0, 3000000000]));
     assert.deepEqual((tracking.samples as HeapSnapshotTable).columns.timestamp_us, new Float64Array([0, 5000000000]));
 });
 

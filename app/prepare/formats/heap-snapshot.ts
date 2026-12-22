@@ -53,9 +53,10 @@ export type HeapSnapshotColumns = {
 // of the node's fields in the nodes section
 export type HeapSnapshotVector = ArrayLike<number>;
 // A column per field of the records of a section. A field of an enumeration type takes a byte; a value out of
-// u32 range makes its column Float64Array. A field of the "node" type holds the index of a node, V8 writes
-// the offset of the node's fields in the nodes section
-export type HeapSnapshotColumn = Uint8Array | Uint32Array | Float64Array;
+// u32 range makes its column Int32Array while its values are integers of i32 range (V8 writes some ids and indices
+// negative), Float64Array otherwise. A field of the "node" type holds the index of a node, V8 writes the offset
+// of the node's fields in the nodes section
+export type HeapSnapshotColumn = Uint8Array | Uint32Array | Int32Array | Float64Array;
 export type HeapSnapshotTable = {
     length: number;
     columns: Record<string, HeapSnapshotColumn>;
@@ -191,8 +192,7 @@ function tableOfVector(
     };
 }
 
-// A field's values of a section in a row; a value its column can't hold makes the column Float64Array, which takes
-// the values before it
+// A field's values of a section in a row; a value its column can't hold widens the column
 function columnOfVector(
     values: HeapSnapshotVector,
     field: number,
@@ -201,42 +201,34 @@ function columnOfVector(
     type: string | string[] | null,
     divisor: number
 ): HeapSnapshotColumn {
-    const column = createColumn(length, type);
-    const max = column instanceof Uint8Array
-        ? 0xFF
-        : 0xFFFFFFFF;
-    const row = copyField(values, field, fieldCount, divisor, column, 0, max);
+    let column: HeapSnapshotColumn = createColumn(length, type);
+    let row = copyField(values, field, fieldCount, divisor, column, 0);
 
-    if (row === length) {
-        return column;
+    while (row < length) {
+        column = widenColumn(column, row, [values[row * fieldCount + field] / divisor]);
+        row = copyField(values, field, fieldCount, divisor, column, row);
     }
 
-    const wide = new Float64Array(length);
-
-    wide.set(column.subarray(0, row));
-    copyField(values, field, fieldCount, divisor, wide, row, Infinity);
-
-    return wide;
+    return column;
 }
 
-// The values of a field from a row on, up to the first value out of the column's range (an integer up to max):
-// returns its row. A field of the "node" type takes the index of a node, its offset divided by the divisor
+// The values of a field from a row on, up to the first value out of the column's range: returns its row. A field
+// of the "node" type takes the index of a node, its offset divided by the divisor
 function copyField(
     values: HeapSnapshotVector,
     field: number,
     fieldCount: number,
     divisor: number,
     column: HeapSnapshotColumn,
-    row: number,
-    max: number
+    row: number
 ) {
     const length = column.length;
-    const integers = max !== Infinity;
+    const [min, max] = columnRange(column);
 
     for (let i = row, j = row * fieldCount + field; i < length; i++, j += fieldCount) {
         const value = values[j] / divisor;
 
-        if (integers && (value > max || value >>> 0 !== value)) {
+        if (value < min || value > max || Math.floor(value) !== value) {
             return i;
         }
 
@@ -244,6 +236,47 @@ function copyField(
     }
 
     return length;
+}
+
+// The integers a column holds; Float64Array holds any value
+function columnRange(column: HeapSnapshotColumn) {
+    if (column instanceof Uint8Array) {
+        return [0, 0xFF];
+    }
+
+    if (column instanceof Uint32Array) {
+        return [0, 0xFFFFFFFF];
+    }
+
+    if (column instanceof Int32Array) {
+        return [-0x80000000, 0x7FFFFFFF];
+    }
+
+    return [-Infinity, Infinity];
+}
+
+// A column for values out of its range, which takes its first count values: Int32Array while they and the values
+// are integers of i32 range, Float64Array otherwise
+function widenColumn(column: HeapSnapshotColumn, count: number, values: ArrayLike<number>) {
+    const taken = column.subarray(0, count);
+    const signed = !(column instanceof Float64Array) && isInt32Range(taken) && isInt32Range(values);
+    const wide = signed
+        ? new Int32Array(column.length)
+        : new Float64Array(column.length);
+
+    wide.set(taken);
+
+    return wide;
+}
+
+function isInt32Range(values: ArrayLike<number>) {
+    for (let i = 0; i < values.length; i++) {
+        if ((values[i] | 0) !== values[i]) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // The strings of a snapshot written with typed arrays (jsonxl): the bytes of the strings section and the offsets
@@ -482,13 +515,15 @@ class HeapSnapshotParser {
         }
     }
 
-    // Nodes and edges have their counts in the snapshot and types of their fields in the meta
+    // Nodes, edges and trace function infos have their counts in the snapshot, nodes and edges the types of their
+    // fields in the meta
     #createTable(name: string, fields: string[]) {
         const meta = this.#meta!;
         const snapshot = this.#result.snapshot as V8HeapSnapshot['snapshot'];
         const lengths: Record<string, number> = {
             nodes: snapshot.node_count,
-            edges: snapshot.edge_count
+            edges: snapshot.edge_count,
+            trace_function_infos: snapshot.trace_function_count
         };
 
         return new TableBuilder(fields, sectionTypes(meta, name), lengths[name] ?? null, meta.node_fields.length);
@@ -717,8 +752,13 @@ function createColumn(length: number, type: string | string[] | null) {
     return new Uint32Array(length);
 }
 
+// The scan leaves the low bits of an exception in its row, which the exception's value replaces
 function withExceptions(column: Uint8Array | Uint32Array, rows: number[], values: number[]) {
-    const wide = new Float64Array(column);
+    for (let i = 0; i < rows.length; i++) {
+        column[rows[i]] = 0;
+    }
+
+    const wide = widenColumn(column, column.length, values);
 
     for (let i = 0; i < rows.length; i++) {
         wide[rows[i]] = values[i];
