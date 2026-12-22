@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { getHeapSnapshot } from 'node:v8';
 import { gzipSync } from 'node:zlib';
 import { test } from 'vitest';
-import { decode, decodeHeapSnapshotChunks, type HeapSnapshotTable, type V8HeapSnapshot } from './heap-snapshot.js';
+import {
+    decode,
+    decodeHeapSnapshotChunks,
+    decodeTraceHeapSnapshots,
+    heapSnapshotColumns,
+    type HeapSnapshotColumns,
+    type HeapSnapshotTable,
+    type V8HeapSnapshot
+} from './heap-snapshot.js';
 import { SLICE_SIZE } from './heap-snapshot.compute.js';
 import { createHeapSnapshot, heapSnapshotEdgeTypes, heapSnapshotNodeTypes } from '../../../test/fixtures/heap-snapshot.js';
 
@@ -131,7 +139,7 @@ async function decodeBytes(bytes: Uint8Array, chunkSize: number) {
 // Every section of numbers described by the meta has the values of the JSON in columns by field, a node field
 // the index of the node; the strings and other sections are as in the JSON. Columns are compared by values: their
 // types are the decoder's choice
-function assertDecoded(decoded: V8HeapSnapshot, json: JsonSnapshot) {
+function assertDecoded(decoded: HeapSnapshotColumns, json: JsonSnapshot) {
     const meta = json.snapshot.meta;
     const fieldTypes: Record<string, (string | string[])[]> = {
         nodes: meta.node_types,
@@ -226,7 +234,7 @@ test('a section longer than a slice of the scan', async () => {
     assertDecoded(await decodeBytes(bytes, 100003), json);
 });
 
-test('a snapshot of the running V8 matches its JSON', async () => {
+test('a snapshot of the running V8 matches its JSON, in both forms', async () => {
     const chunks: Uint8Array[] = [];
 
     for await (const chunk of getHeapSnapshot()) {
@@ -237,6 +245,55 @@ test('a snapshot of the running V8 matches its JSON', async () => {
     const json = JSON.parse(bytes.toString()) as JsonSnapshot;
 
     assertDecoded(await decodeBytes(bytes, 65536), json);
+    assertDecoded(heapSnapshotColumns(JSON.parse(bytes.toString())), json);
+});
+
+// The standard form, sections of numbers in a row as arrays or typed arrays and the strings as an array, takes
+// the columns the parser decodes, of the same types
+test.each([
+    { name: 'the current layout', layout: currentLayout },
+    { name: 'the layout of allocation tracking', layout: trackingLayout }
+])('sections of $name in the standard form take the columns form', async row => {
+    const json = row.layout();
+    const decoded = await decodeBytes(snapshotBytes(json), 64);
+    const typed: Record<string, unknown> = { ...row.layout() };
+    const columnTypes = (snapshot: HeapSnapshotColumns) => Object.fromEntries(
+        Object.keys(sectionFields)
+            .filter(name => (snapshot[name] as Partial<HeapSnapshotTable> | undefined)?.columns !== undefined)
+            .map(name => [name, Object.values((snapshot[name] as HeapSnapshotTable).columns).map(c => c.constructor.name)])
+    );
+
+    for (const name of Object.keys(sectionFields)) {
+        const values = typed[name] as number[] | undefined;
+
+        if (values !== undefined && json.snapshot.meta[sectionFields[name]] !== undefined) {
+            typed[name] = values.every(value => value >= -0x80000000 && value <= 0x7FFFFFFF)
+                ? Int32Array.from(values)
+                : Float64Array.from(values);
+        }
+    }
+
+    for (const snapshot of [row.layout(), typed]) {
+        const columns = heapSnapshotColumns(snapshot as V8HeapSnapshot);
+
+        assertDecoded(columns, json);
+        assert.deepEqual(columnTypes(columns), columnTypes(decoded));
+    }
+});
+
+// A converter writes a snapshot of trace metadata in the standard form in the columns form, the strings as bytes
+test('a heap snapshot of trace metadata in the standard form is converted to the columns form', async () => {
+    const json = currentLayout();
+    const entry: Record<string, unknown> = { isolate: 'main', heapSnapshot: currentLayout() };
+    const errors = await decodeTraceHeapSnapshots({ metadata: { heapSnapshots: [entry] } });
+    const converted = entry.heapSnapshot as HeapSnapshotColumns;
+    const decoded = await decodeBytes(snapshotBytes(json), 64);
+
+    assert.deepEqual(errors, []);
+    assert.deepEqual(converted.nodes, decoded.nodes);
+    assert.deepEqual(Object.keys(converted.strings), ['bytes', 'starts']);
+    assert.deepEqual(converted.strings.bytes, decoded.strings.bytes);
+    assert.deepEqual(converted.strings.starts, decoded.strings.starts);
 });
 
 test('an incomplete snapshot is rejected', async () => {

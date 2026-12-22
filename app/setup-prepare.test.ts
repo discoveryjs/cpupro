@@ -333,6 +333,17 @@ test('a heap snapshot is a session of a thread with the snapshot and no profiles
     assert.deepEqual(heapSnapshot.retainedSizes, new Float64Array([56, 32, 24]));
 });
 
+// A snapshot as V8 writes it, parsed as JSON, is the same session as the one the heap snapshot encoding decodes
+test('a heap snapshot in the standard form', async () => {
+    const standard = (await prepareData(JSON.parse(heapSnapshotText))).heapSnapshots[0];
+    const decoded = (await prepareData(await decodeHeapSnapshot(bytesOf(heapSnapshotText)))).heapSnapshots[0];
+
+    assert.deepEqual(standard.nodes, decoded.nodes);
+    assert.deepEqual(standard.edges, decoded.edges);
+    assert.deepEqual(standard.strings.values, decoded.strings.values);
+    assert.deepEqual(standard.retainedSizes, decoded.retainedSizes);
+});
+
 // An object is made when read, with its references by their names, an element's or a hidden edge's by its index
 test('objects of a heap snapshot and their references', async () => {
     const heapSnapshot = (await prepareData(await decodeHeapSnapshot(bytesOf(heapSnapshotText)))).heapSnapshots[0];

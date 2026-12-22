@@ -1,6 +1,6 @@
 import { getIterableFromStream, getReadableStreamFromSource } from '@discoveryjs/discovery/lib/core/utils/web-stream.js';
 import type { Diagnose } from '../diagnostics.js';
-import { HeapSnapshotStrings, type HeapSnapshotStringTable } from './heap-snapshot-strings.js';
+import { HeapSnapshotStrings, heapSnapshotStringsOf, type HeapSnapshotStringTable } from './heap-snapshot-strings.js';
 import {
     createSliceBuffer,
     scanApiOf,
@@ -15,7 +15,11 @@ import {
 } from './heap-snapshot.compute.js';
 
 // A heap snapshot as V8 writes it (HeapSnapshotJSONSerializer): an object of sections. The meta describes the
-// records of a section of numbers by their fields; fields and sections differ between V8 versions
+// records of a section of numbers by their fields; fields and sections differ between V8 versions.
+// A snapshot comes in the standard form, V8's sections with the values of a section of numbers in a row
+// (an array of numbers or a typed array) and the strings as an array, or in the columns form the parser decodes
+// and a converter derives from the standard one (heapSnapshotColumns): a table of columns per section of numbers,
+// the strings as the bytes of their section
 export type V8HeapSnapshotMeta = {
     node_fields: string[];
     node_types: (string | string[])[];
@@ -31,13 +35,23 @@ export type V8HeapSnapshot = {
         trace_function_count: number;
         extra_native_bytes?: number;
     };
-    nodes: HeapSnapshotTable;
-    edges: HeapSnapshotTable;
-    strings: HeapSnapshotStrings | HeapSnapshotStringBytes;
-    // Tables of the other sections the meta describes (trace_function_infos, samples, locations, scopes, ...),
+    nodes: HeapSnapshotTable | HeapSnapshotVector;
+    edges: HeapSnapshotTable | HeapSnapshotVector;
+    strings: string[] | HeapSnapshotStrings | HeapSnapshotStringBytes;
+    // The other sections the meta describes (trace_function_infos, samples, locations, scopes, ...),
     // and the parsed JSON of the rest (trace_tree)
     [section: string]: unknown;
 };
+export type HeapSnapshotColumns = {
+    snapshot: V8HeapSnapshot['snapshot'];
+    nodes: HeapSnapshotTable;
+    edges: HeapSnapshotTable;
+    strings: HeapSnapshotStrings | HeapSnapshotStringBytes;
+    [section: string]: unknown;
+};
+// The values of a section's records in a row, as V8 writes them; a field of the "node" type holds the offset
+// of the node's fields in the nodes section
+export type HeapSnapshotVector = ArrayLike<number>;
 // A column per field of the records of a section. A field of an enumeration type takes a byte; a value out of
 // u32 range makes its column Float64Array. A field of the "node" type holds the index of a node, V8 writes
 // the offset of the node's fields in the nodes section
@@ -71,8 +85,8 @@ export type HeapSnapshotTarget = {
 export type HeapSnapshotEncoding = 'gzip+base64';
 
 // A heap snapshot of a trace's metadata, of the isolate its V8 events name, with the DevTools targets of the isolate:
-// encoded as a recorder writes it, or the snapshot itself, as a trace converted to typed arrays (jsonxl) gives it;
-// a trace is converted by decodeTraceHeapSnapshots()
+// encoded as a recorder writes it, or the snapshot itself in either form, as a trace converted to typed arrays
+// (jsonxl) gives it; a trace is converted by decodeTraceHeapSnapshots()
 export type MetadataHeapSnapshot = {
     isolate: string;
     targets?: HeapSnapshotTarget[];
@@ -95,16 +109,147 @@ const sectionFields: Record<string, string> = {
 
 const textDecoder = new TextDecoder();
 
-// A snapshot with its sections of numbers as columns: decoded by the heap-snapshot encoding, or written so
-// (jsonxl with a TypedArray per field). A snapshot of V8's layout, with arrays of numbers, isn't one
+// A snapshot in the standard form or in the columns form
 export function isHeapSnapshot(data: unknown): data is V8HeapSnapshot {
     const maybe = data as Partial<V8HeapSnapshot> | null;
 
     return (
         maybe?.snapshot?.meta !== undefined &&
-        maybe.nodes?.columns !== undefined &&
-        maybe.edges?.columns !== undefined
+        isSection(maybe.nodes) &&
+        isSection(maybe.edges)
     );
+}
+
+function isSection(section: unknown) {
+    return (
+        isVector(section) ||
+        (section as Partial<HeapSnapshotTable> | undefined)?.columns !== undefined
+    );
+}
+
+function isVector(section: unknown): section is HeapSnapshotVector {
+    return Array.isArray(section) || (ArrayBuffer.isView(section) && !(section instanceof DataView));
+}
+
+// The columns form of a snapshot: a section of numbers in a row is split into columns by its fields, as the parser
+// splits it, the strings of an array are written as the bytes of their section. Sections in the columns form are
+// taken as they are.
+// PERF: A snapshot of tens of millions of objects and millions of strings takes over a second to split, a converted
+// trace in the columns form takes none
+export function heapSnapshotColumns(data: V8HeapSnapshot): HeapSnapshotColumns {
+    const { meta } = data.snapshot;
+    const result: Record<string, unknown> = {
+        ...data,
+        strings: Array.isArray(data.strings)
+            ? heapSnapshotStringsOf(data.strings)
+            : data.strings
+    };
+
+    for (const name of Object.keys(sectionFields)) {
+        const section = data[name];
+        const fields = meta[sectionFields[name]] as string[] | undefined;
+
+        if (fields !== undefined && isVector(section)) {
+            result[name] = tableOfVector(name, section, fields, sectionTypes(meta, name), meta.node_fields.length);
+        }
+    }
+
+    return result as HeapSnapshotColumns;
+}
+
+// Nodes and edges have the types of their fields in the meta
+function sectionTypes(meta: V8HeapSnapshotMeta, name: string) {
+    const types: Record<string, (string | string[])[]> = {
+        nodes: meta.node_types,
+        edges: meta.edge_types
+    };
+
+    return types[name] ?? null;
+}
+
+function tableOfVector(
+    name: string,
+    values: HeapSnapshotVector,
+    fields: string[],
+    types: (string | string[])[] | null,
+    nodeFieldCount: number
+): HeapSnapshotTable {
+    const fieldCount = fields.length;
+    const length = values.length / fieldCount;
+    const columns: Record<string, HeapSnapshotColumn> = {};
+
+    if (!Number.isInteger(length)) {
+        throw new Error(`Heap snapshot section "${name}" has ${values.length} values for ${fieldCount} fields`);
+    }
+
+    for (let i = 0; i < fieldCount; i++) {
+        const type = types?.[i] ?? null;
+        const divisor = type === 'node'
+            ? nodeFieldCount
+            : 1;
+
+        columns[fields[i]] = columnOfVector(values, i, fieldCount, length, type, divisor);
+    }
+
+    return {
+        length,
+        columns
+    };
+}
+
+// A field's values of a section in a row; a value its column can't hold makes the column Float64Array, which takes
+// the values before it
+function columnOfVector(
+    values: HeapSnapshotVector,
+    field: number,
+    fieldCount: number,
+    length: number,
+    type: string | string[] | null,
+    divisor: number
+): HeapSnapshotColumn {
+    const column = createColumn(length, type);
+    const max = column instanceof Uint8Array
+        ? 0xFF
+        : 0xFFFFFFFF;
+    const row = copyField(values, field, fieldCount, divisor, column, 0, max);
+
+    if (row === length) {
+        return column;
+    }
+
+    const wide = new Float64Array(length);
+
+    wide.set(column.subarray(0, row));
+    copyField(values, field, fieldCount, divisor, wide, row, Infinity);
+
+    return wide;
+}
+
+// The values of a field from a row on, up to the first value out of the column's range (an integer up to max):
+// returns its row. A field of the "node" type takes the index of a node, its offset divided by the divisor
+function copyField(
+    values: HeapSnapshotVector,
+    field: number,
+    fieldCount: number,
+    divisor: number,
+    column: HeapSnapshotColumn,
+    row: number,
+    max: number
+) {
+    const length = column.length;
+    const integers = max !== Infinity;
+
+    for (let i = row, j = row * fieldCount + field; i < length; i++, j += fieldCount) {
+        const value = values[j] / divisor;
+
+        if (integers && (value > max || value >>> 0 !== value)) {
+            return i;
+        }
+
+        column[i] = value;
+    }
+
+    return length;
 }
 
 // The strings of a snapshot written with typed arrays (jsonxl): the bytes of the strings section and the offsets
@@ -114,7 +259,7 @@ export type HeapSnapshotStringBytes = {
     starts: Uint32Array;
 };
 
-function heapSnapshotStringTable(strings: V8HeapSnapshot['strings']): HeapSnapshotStringTable {
+function heapSnapshotStringTable(strings: HeapSnapshotColumns['strings']): HeapSnapshotStringTable {
     if (strings instanceof HeapSnapshotStrings) {
         return strings;
     }
@@ -123,7 +268,7 @@ function heapSnapshotStringTable(strings: V8HeapSnapshot['strings']): HeapSnapsh
 }
 
 export function extractFromHeapSnapshot(data: V8HeapSnapshot): UniformHeapSnapshot {
-    const { snapshot, nodes, edges, strings, ...sections } = data;
+    const { snapshot, nodes, edges, strings, ...sections } = heapSnapshotColumns(data);
 
     return {
         snapshot,
@@ -167,7 +312,7 @@ export function extractTraceHeapSnapshots(data: unknown, diagnose: Diagnose) {
 // The chunks of an encoded snapshot, each whole, as base64 strings. They are decoded one at a time into one gzip
 // stream, and the snapshot is decoded from the stream as it's inflated, so neither the compressed nor the JSON form
 // of the snapshot is held whole
-export function decodeHeapSnapshotChunks(chunks: string[], encoding: HeapSnapshotEncoding): Promise<V8HeapSnapshot> {
+export function decodeHeapSnapshotChunks(chunks: string[], encoding: HeapSnapshotEncoding): Promise<HeapSnapshotColumns> {
     if (encoding !== 'gzip+base64') {
         return Promise.reject(new Error(`Unknown encoding of a heap snapshot: ${encoding}`));
     }
@@ -187,10 +332,10 @@ function bytesOfBase64(base64: string) {
     return (Uint8Array as unknown as { fromBase64(base64: string): Uint8Array }).fromBase64(base64);
 }
 
-// Converts the encoded heap snapshots of a trace object's metadata into snapshots of typed arrays, as a trace written
-// with them (jsonxl) gives them: an entry takes its snapshot in place of its encoding and chunks, the strings as their
-// bytes and offsets. Snapshots are decoded one at a time; an entry whose chunks fail to decode keeps them, and its
-// error is given
+// Converts the heap snapshots of a trace object's metadata into the columns form, as a trace written with typed arrays
+// (jsonxl) gives them: an encoded entry takes its decoded snapshot in place of its encoding and chunks, a snapshot
+// in the standard form takes its columns form; the strings go as their bytes and offsets. Snapshots are converted one
+// at a time; an entry whose chunks fail to decode keeps them, and its error is given
 export async function decodeTraceHeapSnapshots(data: unknown) {
     const { metadata } = data as { metadata?: { heapSnapshots?: unknown } };
     const entries: Partial<MetadataHeapSnapshot>[] = Array.isArray(metadata?.heapSnapshots)
@@ -199,17 +344,19 @@ export async function decodeTraceHeapSnapshots(data: unknown) {
     const errors: { isolate: unknown; error: string }[] = [];
 
     for (const entry of entries) {
-        const { encoding, chunks } = entry;
+        const { encoding, chunks, heapSnapshot } = entry;
+
+        if (isHeapSnapshot(heapSnapshot)) {
+            entry.heapSnapshot = withStringBytes(heapSnapshotColumns(heapSnapshot));
+            continue;
+        }
 
         if (encoding === undefined || !Array.isArray(chunks)) {
             continue;
         }
 
         try {
-            const heapSnapshot = await decodeHeapSnapshotChunks(chunks, encoding);
-            const { bytes, starts } = heapSnapshot.strings as HeapSnapshotStrings;
-
-            entry.heapSnapshot = { ...heapSnapshot, strings: { bytes, starts } };
+            entry.heapSnapshot = withStringBytes(await decodeHeapSnapshotChunks(chunks, encoding));
             delete entry.encoding;
             delete entry.chunks;
         } catch (error) {
@@ -218,6 +365,15 @@ export async function decodeTraceHeapSnapshots(data: unknown) {
     }
 
     return errors;
+}
+
+function withStringBytes(heapSnapshot: HeapSnapshotColumns): HeapSnapshotColumns {
+    const { bytes, starts } = heapSnapshot.strings;
+
+    return {
+        ...heapSnapshot,
+        strings: { bytes, starts }
+    };
 }
 
 // Decoding of a stream of a heap snapshot (an encoding, see app/encodings.js)
@@ -273,7 +429,7 @@ class HeapSnapshotParser {
             throw new Error('Heap snapshot is incomplete');
         }
 
-        return this.#result as V8HeapSnapshot;
+        return this.#result as HeapSnapshotColumns;
     }
 
     // A quoted name, then the start of its value after ":"; the brace of the snapshot has no name before it,
@@ -336,12 +492,8 @@ class HeapSnapshotParser {
             nodes: snapshot.node_count,
             edges: snapshot.edge_count
         };
-        const types: Record<string, (string | string[])[]> = {
-            nodes: meta.node_types,
-            edges: meta.edge_types
-        };
 
-        return new TableBuilder(fields, types[name] ?? null, lengths[name] ?? null, meta.node_fields.length);
+        return new TableBuilder(fields, sectionTypes(meta, name), lengths[name] ?? null, meta.node_fields.length);
     }
 
     // A JSON value up to the bracket closing its first one
