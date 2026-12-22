@@ -74,7 +74,7 @@ export function linkHeapSnapshotAllocations(
     nodeIds: HeapSnapshotColumn,
     memline: ProfileMemline
 ): HeapSnapshotAllocationLinks | null {
-    const pairs = memline.allocationHeapObjectIds;
+    const pairs = memline.allocationHeapObjectMap;
 
     if (pairs === null) {
         return null;

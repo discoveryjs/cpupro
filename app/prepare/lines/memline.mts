@@ -271,7 +271,7 @@ export async function createMemline(
         signatures: null,
         allocationIds: null,
         firstAllocationId,
-        allocationHeapObjectIds: data._cpuproAllocationHeapObjectIds ?? null,
+        allocationHeapObjectMap: data._cpuproAllocationHeapObjectMap ?? null,
         compilationOwners: compilationAttributes.owners,
         allocationBirthEpochs: createAllocationBirthEpochs(
             data._cpuproAllocationGcEpochs || null,

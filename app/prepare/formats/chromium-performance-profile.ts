@@ -4,6 +4,13 @@ import { getNumericArrayOrder } from './utils.js';
 import { isInt32Vector, isNumberVector, isUint32Vector } from '../misc/utils.js';
 import { type Diagnose, diagnoseToConsole } from '../diagnostics.js';
 import { extractTraceHeapSnapshots } from './heap-snapshot.js';
+import {
+    type AllocationsEntry,
+    type ChunkAllocationData,
+    createGcEpochs,
+    decodeChunkVector,
+    traceEventsToAllocations
+} from './chromium-trace-allocations.js';
 import type {
     Ownership,
     UniformCompilationRecord,
@@ -14,7 +21,6 @@ import type {
 } from './types.js';
 import type {
     AllocationGcEpoch,
-    AllocationHeapObjectIds,
     AllocationIdsByGc,
     AllocationIdVector,
     ColumnNumberVector,
@@ -31,9 +37,10 @@ export type ChromiumTraceEventsMetadata = {
     dataOrigin?: string;
     sourceMaps?: ProfileSourceMap[];
     ownership?: Ownership;
+    allocations?: AllocationsEntry[];
     allocationVectors?: AllocationVectorEntry[];
 };
-// The jsonxl trace layout moves ProfileChunk allocation vectors into metadata, leaving null
+// TEMPORARY: the superseded jsonxl trace layout moves ProfileChunk allocation vectors into metadata, leaving null
 // in the chunks: one vector per producer and name, e.g. "allocationSamples.ids" or "allocationGc.9", holding
 // the concatenation over the producer's chunks in trace order. The producer is the isolate of the chunks, which
 // several threads may emit, or the pid and tid of the chunk events when chunks name no isolate
@@ -79,42 +86,6 @@ type ScriptSourceChunks = Map<V8CpuProfileScript, {
 // A vector of a trace is decoded into the 32-bit integer vector of its values whatever its form: a decoder
 // (e.g. jsonxl) chooses a typed array by the range of the values, regardless of whether they are signed
 type TraceVector = number[] | Int32Array | Uint32Array | Float64Array;
-// Each ProfileChunk holds a segment of the capture's allocation vectors, encoded as an array
-// of numbers or as JSON.stringify(numbers). The jsonxl layout holds null instead and stores
-// whole vectors in trace metadata (see AllocationVectorEntry).
-type AllocationSamples = {
-    ids?: TraceVector | string | null;
-    sizes?: TraceVector | string | null;
-    scriptIds?: TraceVector | string | null;
-    scriptOffsets?: TraceVector | string | null;
-    contextInfo?: TraceVector | string | null; // vm state + builtin id
-    builtinsDict?: Record<number, string>;
-    vmStatesDict?: Record<number, string>;
-    types?: TraceVector | string | null;
-    typesDict?: Record<string, string>;
-    spaces?: TraceVector | string | null;
-    spacesDict?: Record<string, string>;
-    codeTypes?: TraceVector | string | null;
-    codeTypesDict?: Record<string, string>;
-    gc?: TraceVector | string | null;
-};
-// Allocation ids per GC (the key)
-type AllocationGc = {
-    [key: string]: TraceVector | string | null;
-};
-type AllocationSampleVectors = {
-    ids?: Uint32Array;
-    sizes?: Uint32Array;
-    scriptIds?: Uint32Array;
-    scriptOffsets?: Int32Array;
-    contextInfo?: Uint32Array;
-    types?: Uint32Array;
-    spaces?: Uint32Array;
-    codeTypes?: Uint32Array;
-    gc?: Uint32Array;
-};
-const signedAllocationKeys = ['scriptOffsets'] as const;
-const unsignedAllocationKeys = ['sizes', 'scriptIds', 'contextInfo', 'types', 'spaces', 'codeTypes', 'gc'] as const;
 type CompilationAllocationEventData = {
     isolate?: string;
     scriptId?: number;
@@ -125,21 +96,14 @@ type CompilationAllocationEventData = {
     startAllocationId?: number;
     endAllocationId?: number;
 };
-type ChromiumTraceProfileChunkEventData = {
+type ChromiumTraceProfileChunkEventData = ChunkAllocationData & {
     cpuProfile: V8CpuProfile;
     timeDeltas: TimeDeltaVector;
     lines: LineNumberVector;
     columns: ColumnNumberVector;
     startTime: number;
     endTime: number;
-    isolate?: string;
-    // Combined profile allocation data
     allocationSampleIds?: AllocationIdVector | Int32Array;
-    allocationSamples?: AllocationSamples;
-    allocationGc?: AllocationGc;
-    allocationGcEpochs?: AllocationGcEpoch[];
-    // A chunk of its own after a heap snapshot: the heap object IDs of the allocations alive in the snapshot
-    allocationHeapObjectIds?: { allocationIds: TraceVector | string; heapObjectIds: TraceVector | string };
 };
 type ChromiumTraceProfileData = {
     pid: number;
@@ -152,17 +116,6 @@ type ChromiumTraceProfileData = {
     samples: number;
     hasLineColumns: boolean;
     hasAllocationsMapping: boolean;
-    // allocation samples of chunks, for their dictionaries
-    allocationChunks: AllocationSamples[];
-    // decoded vector segments of chunks, in chunk order
-    allocationSegments: AllocationSampleVectors[];
-    allocationGcs: AllocationIdsByGc[];
-    // markers of birth epochs of chunks, in chunk order; a chunk may give them without allocations
-    allocationGcEpochs: AllocationGcEpoch[];
-    // pairs of allocation IDs and heap object IDs of chunks, in chunk order
-    allocationHeapObjectIds: AllocationHeapObjectIds[];
-    // producers of chunks whose allocation vectors are stored in metadata (jsonxl)
-    allocationVectorProducers: Set<string>;
 }
 
 interface ChromiumTraceEvent {
@@ -478,6 +431,7 @@ export function extractFromChromiumPerformanceProfile(
     const profileDataById = new Map<string, ChromiumTraceProfileData>();
     const profileDataByIsolate = new Map<string, ChromiumTraceProfileData>();
     const profiles: V8CpuProfile[] = [];
+    const profileEvents: ChromiumTraceEvent[] = [];
 
     // Maps pid/tid pairs to thread names
     const processesMap = new Map<number, UniformProcess>();
@@ -546,14 +500,10 @@ export function extractFromChromiumPerformanceProfile(
                     chunks: [],
                     samples: 0,
                     hasLineColumns: false,
-                    hasAllocationsMapping: false,
-                    allocationChunks: [],
-                    allocationSegments: [],
-                    allocationGcs: [],
-                    allocationGcEpochs: [],
-                    allocationHeapObjectIds: [],
-                    allocationVectorProducers: new Set()
+                    hasAllocationsMapping: false
                 };
+
+                profileEvents.push(event);
 
                 profileDataById.set(profileId, profileData);
                 profileDataByTid.set(threadId, profileData);
@@ -642,6 +592,9 @@ export function extractFromChromiumPerformanceProfile(
 
             case 'ProfileChunk': {
                 const chunk: ChromiumTraceProfileChunkEventData = event.args.data;
+
+                profileEvents.push(event);
+
                 // Allocation chunks may be emitted by a different process. Their pid/id
                 // identify the producer; isolate identifies the profile receiving the data.
                 const profileData = chunk.isolate
@@ -661,46 +614,10 @@ export function extractFromChromiumPerformanceProfile(
                 profileData.hasLineColumns ||= isInt32Vector(chunk.lines) && isInt32Vector(chunk.columns);
                 profileData.hasAllocationsMapping ||= isNumberVector(chunk.allocationSampleIds) && chunk.allocationSampleIds.length > 0;
 
-                const {
-                    cpuProfile,
-                    allocationSamples,
-                    allocationGc,
-                    allocationGcEpochs,
-                    allocationHeapObjectIds,
-                    endTime
-                } = chunk;
+                const { cpuProfile, endTime } = chunk;
 
                 if (cpuProfile) {
                     profileData.samples += cpuProfile.samples?.length ?? 0;
-                }
-
-                if (allocationSamples?.ids === null || (allocationGc && Object.values(allocationGc).includes(null))) {
-                    // jsonxl: the chunk's vectors are in metadata, the chunk supplies dictionaries only
-                    profileData.allocationVectorProducers.add(chunk.isolate ?? `${event.pid}:${event.tid}`);
-                } else {
-                    // decoding replaces the encoded vectors in the trace, which releases JSON strings early
-                    if (allocationSamples) {
-                        profileData.allocationSegments.push(decodeAllocationSamples(allocationSamples));
-                    }
-
-                    if (allocationGc) {
-                        profileData.allocationGcs.push(decodeAllocationGc(allocationGc));
-                    }
-                }
-
-                if (allocationSamples) {
-                    profileData.allocationChunks.push(allocationSamples);
-                }
-
-                if (allocationGcEpochs) {
-                    profileData.allocationGcEpochs.push(...allocationGcEpochs);
-                }
-
-                if (allocationHeapObjectIds) {
-                    profileData.allocationHeapObjectIds.push({
-                        allocationIds: decodeChunkVector(allocationHeapObjectIds.allocationIds, Uint32Array),
-                        heapObjectIds: decodeChunkVector(allocationHeapObjectIds.heapObjectIds, Uint32Array)
-                    });
                 }
 
                 if (endTime && endTime > profileData.endTime) {
@@ -786,10 +703,20 @@ export function extractFromChromiumPerformanceProfile(
         }
     }
 
-    const allocationVectorsByProducer = groupAllocationVectorsByProducer(metadata.allocationVectors);
+    // Allocations come stored as entries in metadata, or are taken into entries from the chunks of captures
+    const allocations = metadata.allocations ?? traceEventsToAllocations(profileEvents, diagnose);
+    const allocationsByCapture = new Map<string, AllocationsEntry>();
+
+    if (metadata.allocationVectors !== undefined) {
+        adaptAllocationVectors(allocations, profileEvents, metadata.allocationVectors, diagnose);
+    }
+
+    for (const entry of allocations) {
+        allocationsByCapture.set(entry.isolate ?? `${entry.pid}:${entry.tid}`, entry);
+    }
 
     for (const profileData of profileDataById.values()) {
-        const { pid, tid, eventChannel, startTime, endTime, chunks, samples, allocationChunks } = profileData;
+        const { pid, tid, eventChannel, startTime, endTime, chunks, samples } = profileData;
         const { thread } = eventChannel;
         const profile: V8CpuProfile = {
             _name: thread.name,
@@ -824,79 +751,10 @@ export function extractFromChromiumPerformanceProfile(
             profile._cpuproAllocationMapping = buildChunkedArray('allocationSampleIds', chunks, samples, Uint32Array);
         }
 
-        // Allocation vectors of the capture are either stored whole in metadata by their producer (jsonxl)
-        // or concatenated from the segments of the chunks
-        let allocationVectors: AllocationSampleVectors | null = null;
-        let allocationGcs = profileData.allocationGcs;
+        const allocationsEntry = allocationsByCapture.get(profileData.capture.isolate ?? `${pid}:${tid}`);
 
-        if (profileData.allocationVectorProducers.size > 0) {
-            const producers = [...profileData.allocationVectorProducers];
-            const stored = allocationVectorsByProducer.get(producers[0]);
-
-            if (producers.length > 1) {
-                // the order of concatenation across producers is unknown
-                diagnose('warn', 'Ignoring allocation data with metadata vectors of several producers', { pid, tid, producers });
-            } else if (stored === undefined) {
-                diagnose('warn', 'Ignoring allocation data with vectors missing in metadata', { pid, tid, producers });
-            } else {
-                // a producer of no GC lists has none, as chunks of no allocationGc give none
-                const hasGcLists = Object.keys(stored.gc).length > 0;
-
-                allocationVectors = stored.vectors;
-                allocationGcs = hasGcLists
-                    ? [stored.gc]
-                    : [];
-            }
-        } else if (allocationChunks.length > 0) {
-            allocationVectors = concatAllocationSegments(profileData.allocationSegments, diagnose);
-        }
-
-        if (allocationVectors !== null) {
-            const { ids } = allocationVectors;
-            const { order: idsOrder, gapIndex } = ids
-                ? getNumericArrayOrder(ids)
-                : { order: undefined, gapIndex: -1 };
-
-            if (idsOrder === 'unordered') {
-                diagnose('warn', 'Ignoring allocation data with unsorted IDs', { pid, tid });
-            } else {
-                if (gapIndex !== -1) {
-                    diagnoseAllocationIdGap(diagnose, ids!, gapIndex, pid, tid);
-                }
-
-                profile._cpuproAllocationIds = ids;
-                profile._cpuproAllocationIdsOrder = idsOrder;
-                profile._cpuproAllocationSizes = allocationVectors.sizes;
-                profile._cpuproAllocationScriptIds = allocationVectors.scriptIds;
-                profile._cpuproAllocationLocations = allocationVectors.scriptOffsets;
-                profile._cpuproAllocationContextInfo = allocationVectors.contextInfo;
-                profile._cpuproAllocationBuiltinNames = buildChunkedMap(allocationVectors.contextInfo, allocationChunks, 'builtinsDict');
-                profile._cpuproAllocationVmStateNames = buildChunkedMap(allocationVectors.contextInfo, allocationChunks, 'vmStatesDict');
-                profile._cpuproAllocationTypes = allocationVectors.types;
-                profile._cpuproAllocationTypeNames = buildChunkedMap(allocationVectors.types, allocationChunks, 'typesDict');
-                profile._cpuproAllocationSpaces = allocationVectors.spaces;
-                profile._cpuproAllocationSpaceNames = buildChunkedMap(allocationVectors.spaces, allocationChunks, 'spacesDict');
-                profile._cpuproAllocationCodeType = allocationVectors.codeTypes;
-                profile._cpuproAllocationCodeTypeNames = buildChunkedMap(allocationVectors.codeTypes, allocationChunks, 'codeTypesDict');
-                profile._cpuproAllocationGc = allocationVectors.gc;
-                profile._cpuproAllocationGcIds = updateAllocationsGc(
-                    ids,
-                    idsOrder,
-                    allocationGcs,
-                    allocationVectors.gc
-                );
-
-                if (profileData.allocationGcEpochs.length > 0) {
-                    profile._cpuproAllocationGcEpochs = profileData.allocationGcEpochs;
-                }
-
-                if (profileData.allocationHeapObjectIds.length > 0) {
-                    profile._cpuproAllocationHeapObjectIds = concatAllocationHeapObjectIds(
-                        profileData.allocationHeapObjectIds,
-                        diagnose
-                    );
-                }
-            }
+        if (allocationsEntry !== undefined) {
+            readAllocationsEntry(profile, allocationsEntry, diagnose);
         }
 
         profiles.push(profile);
@@ -991,34 +849,97 @@ function extractCompilations(
     return records;
 }
 
-// Metadata vectors of a producer have the form of a single chunk holding whole vectors
-function groupAllocationVectorsByProducer(entries: AllocationVectorEntry[] = []) {
-    const encodedByProducer = new Map<string, { samples: Record<string, unknown>; gc: AllocationGc }>();
-    const decodedByProducer = new Map<string, { vectors: AllocationSampleVectors; gc: AllocationIdsByGc }>();
+// TEMPORARY: the superseded jsonxl layout stores the allocation vectors of chunks in metadata by producer, leaving null
+// in the chunks: the isolate of the chunks, or the pid/tid of their events when the chunks or the stored vectors name
+// none. The vectors of a producer are taken into the entry of the capture of its chunks
+function adaptAllocationVectors(
+    entries: AllocationsEntry[],
+    profileEvents: ChromiumTraceEvent[],
+    vectorEntries: AllocationVectorEntry[],
+    diagnose: Diagnose
+) {
+    const entriesByCapture = new Map<string, AllocationsEntry>();
+    const captureByProfileId = new Map<string, string>();
+    const producersByEntry = new Map<AllocationsEntry, Set<string>>();
+    const vectorsByProducer = new Map<string, { samples: Record<string, TraceVector>; gc: Map<number, Uint32Array> }>();
 
-    for (const { isolate, pid, tid, name, data } of entries) {
+    for (const entry of entries) {
+        entriesByCapture.set(entry.isolate ?? `${entry.pid}:${entry.tid}`, entry);
+    }
+
+    for (const { isolate, pid, tid, name, data } of vectorEntries) {
         const producer = isolate ?? `${pid}:${tid}`;
-        let encoded = encodedByProducer.get(producer);
+        let vectors = vectorsByProducer.get(producer);
 
-        if (encoded === undefined) {
-            encodedByProducer.set(producer, encoded = { samples: {}, gc: {} });
+        if (vectors === undefined) {
+            vectorsByProducer.set(producer, vectors = { samples: {}, gc: new Map() });
         }
 
         if (name.startsWith('allocationSamples.')) {
-            encoded.samples[name.slice('allocationSamples.'.length)] = data;
+            vectors.samples[name.slice('allocationSamples.'.length)] = data;
         } else if (name.startsWith('allocationGc.')) {
-            encoded.gc[name.slice('allocationGc.'.length)] = data;
+            vectors.gc.set(Number(name.slice('allocationGc.'.length)), decodeChunkVector(data, Uint32Array));
         }
     }
 
-    for (const [producer, { samples, gc }] of encodedByProducer) {
-        decodedByProducer.set(producer, {
-            vectors: decodeAllocationSamples(samples as AllocationSamples),
-            gc: decodeAllocationGc(gc)
-        });
+    for (const event of profileEvents) {
+        const data = event.args.data;
+
+        if (event.name === 'Profile') {
+            captureByProfileId.set(`${event.pid}:${event.id}`, data.isolate ?? `${event.pid}:${event.tid}`);
+            continue;
+        }
+
+        const { isolate, allocationSamples, allocationGc } = data as ChromiumTraceProfileChunkEventData;
+
+        if (allocationSamples?.ids === null || (allocationGc && Object.values(allocationGc).includes(null))) {
+            const entry = entriesByCapture.get(isolate ?? captureByProfileId.get(`${event.pid}:${event.id}`) ?? '');
+
+            if (entry !== undefined) {
+                const producers = producersByEntry.get(entry) ?? new Set<string>();
+                const threadProducer = `${event.pid}:${event.tid}`;
+                let producer = isolate ?? threadProducer;
+
+                // vectors stored before they named the isolate are keyed by the pid and tid of the chunk events,
+                // even when the chunks name their isolate
+                if (!vectorsByProducer.has(producer) && vectorsByProducer.has(threadProducer)) {
+                    producer = threadProducer;
+                }
+
+                producers.add(producer);
+                producersByEntry.set(entry, producers);
+            }
+        }
     }
 
-    return decodedByProducer;
+    for (const [entry, producers] of producersByEntry) {
+        const { pid, tid } = entry;
+        const stored = vectorsByProducer.get([...producers][0]);
+
+        // a capture whose vectors can't be taken publishes no allocations
+        entry.attributes = {};
+
+        if (producers.size > 1) {
+            // the order of concatenation across producers is unknown
+            diagnose('warn', 'Ignoring allocation data with metadata vectors of several producers', { pid, tid, producers: [...producers] });
+        } else if (stored === undefined) {
+            diagnose('warn', 'Ignoring allocation data with vectors missing in metadata', { pid, tid, producers: [...producers] });
+        } else {
+            const { samples, gc } = stored;
+
+            for (const key of ['ids', 'sizes', 'scriptIds', 'contextInfo', 'types', 'spaces', 'codeTypes'] as const) {
+                if (samples[key] !== undefined) {
+                    entry.attributes[key] = decodeChunkVector(samples[key], Uint32Array);
+                }
+            }
+
+            if (samples.scriptOffsets !== undefined) {
+                entry.attributes.scriptOffsets = decodeChunkVector(samples.scriptOffsets, Int32Array);
+            }
+
+            entry.gcEpochs = createGcEpochs(entry.gcEpochs, gc);
+        }
+    }
 }
 
 function appendCpuProfileChunks(profile: V8CpuProfile, chunks: ChromiumTraceProfileChunkEventData[]) {
@@ -1084,158 +1005,6 @@ function prepareChunkVectors(chunk: ChromiumTraceProfileChunkEventData) {
     }
 }
 
-// Decodes allocation sample vectors in place and returns them;
-// it's not applied to jsonxl chunks, whose vectors are null
-function decodeAllocationSamples(allocationSamples: AllocationSamples): AllocationSampleVectors {
-    if (allocationSamples.ids !== undefined) {
-        allocationSamples.ids = decodeChunkVector(allocationSamples.ids!, Uint32Array);
-    }
-
-    for (const key of signedAllocationKeys) {
-        const value = allocationSamples[key];
-
-        if (value !== undefined) {
-            allocationSamples[key] = decodeChunkVector(value!, Int32Array);
-        }
-    }
-
-    for (const key of unsignedAllocationKeys) {
-        const value = allocationSamples[key];
-
-        if (value !== undefined) {
-            allocationSamples[key] = decodeChunkVector(value!, Uint32Array);
-        }
-    }
-
-    return allocationSamples as AllocationSampleVectors;
-}
-
-// Decodes allocation ids per GC in place and returns them
-function decodeAllocationGc(allocationGc: AllocationGc): AllocationIdsByGc {
-    for (const key of Object.keys(allocationGc)) {
-        allocationGc[key] = decodeChunkVector(allocationGc[key]!, Uint32Array);
-    }
-
-    return allocationGc as AllocationIdsByGc;
-}
-
-function decodeChunkVector<Vector extends Int32Array | Uint32Array>(
-    source: TraceVector | string,
-    VectorType: {
-        new(values: number[] | Int32Array | Uint32Array | Float64Array): Vector;
-        new(buffer: ArrayBufferLike, byteOffset: number, length: number): Vector;
-    }
-): Vector {
-    if (typeof source === 'string') {
-        return new VectorType(JSON.parse(source));
-    }
-
-    if (source instanceof VectorType) {
-        return source;
-    }
-
-    // Converting Int32 values to Uint32 and back is a reinterpretation of their bits,
-    // so a typed 32-bit integer vector (e.g. decoded by jsonxl) is viewed instead of copied
-    if (source instanceof Int32Array || source instanceof Uint32Array) {
-        return new VectorType(source.buffer, source.byteOffset, source.length);
-    }
-
-    return new VectorType(source);
-}
-
-// Concatenates the vector segments of chunks, in chunk order, into the capture's vectors
-function concatAllocationSegments(segments: AllocationSampleVectors[], diagnose: Diagnose): AllocationSampleVectors {
-    return {
-        ids: concatSegments(segments, 'ids', Uint32Array, diagnose),
-        sizes: concatSegments(segments, 'sizes', Uint32Array, diagnose),
-        scriptIds: concatSegments(segments, 'scriptIds', Uint32Array, diagnose),
-        scriptOffsets: concatSegments(segments, 'scriptOffsets', Int32Array, diagnose),
-        contextInfo: concatSegments(segments, 'contextInfo', Uint32Array, diagnose),
-        types: concatSegments(segments, 'types', Uint32Array, diagnose),
-        spaces: concatSegments(segments, 'spaces', Uint32Array, diagnose),
-        codeTypes: concatSegments(segments, 'codeTypes', Uint32Array, diagnose),
-        gc: concatSegments(segments, 'gc', Uint32Array, diagnose)
-    };
-}
-
-// Concatenates the pairs of chunks, in chunk order, into the capture's pairs
-function concatAllocationHeapObjectIds(segments: AllocationHeapObjectIds[], diagnose: Diagnose): AllocationHeapObjectIds {
-    return {
-        allocationIds: concatSegments(segments, 'allocationIds', Uint32Array, diagnose) ?? new Uint32Array(0),
-        heapObjectIds: concatSegments(segments, 'heapObjectIds', Uint32Array, diagnose) ?? new Uint32Array(0)
-    };
-}
-
-// A vector is taken when every chunk has its segment: a vector absent in all chunks isn't recorded,
-// and a vector absent in some of them can't be aligned with the rows of the other vectors
-function concatSegments<Key extends string, Vector extends Int32Array | Uint32Array>(
-    segments: Partial<Record<Key, ArrayLike<number>>>[],
-    key: Key,
-    VectorType: { new(length: number): Vector },
-    diagnose: Diagnose
-): Vector | undefined {
-    let missingSegments = 0;
-    let length = 0;
-
-    for (let i = 0; i < segments.length; i++) {
-        const values = segments[i][key];
-
-        if (values === undefined) {
-            missingSegments++;
-        } else {
-            length += values.length;
-        }
-    }
-
-    if (missingSegments > 0 && missingSegments < segments.length) {
-        diagnose('warn', 'Ignoring an allocation vector missing in some ProfileChunk events', {
-            vector: key,
-            missingChunks: missingSegments,
-            chunks: segments.length
-        });
-
-        return undefined;
-    }
-
-    if (length === 0) {
-        return undefined;
-    }
-
-    const vector = new VectorType(length);
-    let offset = 0;
-
-    for (const segment of segments) {
-        const values = segment[key]!;
-
-        vector.set(values, offset);
-        offset += values.length;
-    }
-
-    return vector;
-}
-
-function buildChunkedMap(
-    vector: Uint32Array | undefined,
-    chunks: AllocationSamples[],
-    key: 'typesDict' | 'spacesDict' | 'builtinsDict' | 'vmStatesDict' | 'codeTypesDict'
-): Record<string, string> | undefined {
-    if (!vector || vector.length === 0) {
-        return undefined;
-    }
-
-    const result: Record<string, string> = {};
-
-    for (const chunk of chunks) {
-        const dict = chunk[key];
-
-        if (dict) {
-            Object.assign(result, dict);
-        }
-    }
-
-    return result;
-}
-
 function buildChunkedArray<Vector extends Int32Array | Uint32Array | Float64Array>(
     key: 'samples' | 'timeDeltas' | 'lines' | 'columns' | 'allocationSampleIds',
     chunks: ChromiumTraceProfileChunkEventData[],
@@ -1282,61 +1051,97 @@ function diagnoseAllocationIdGap(
     });
 }
 
-// GC of allocations comes as lists of allocation ids by GC value. The lists are written into the GC vector
-// of allocations when chunks have one, otherwise they are given as they are, and consumers take the GC
-// of allocations from them without a vector of a value per allocation
-function updateAllocationsGc(
-    allocationIds: Float64Array | Uint32Array | undefined,
-    allocationIdsOrder: V8CpuProfile['_cpuproAllocationIdsOrder'],
-    allocationGcChunks: AllocationIdsByGc[],
-    allocationGcs: Uint32Array | undefined
-): AllocationIdsByGc[] | undefined {
-    if (!allocationGcChunks.length || !allocationIds) {
-        return undefined;
+// The allocations of a capture from its entry, vectors of numbers taken into typed arrays
+function readAllocationsEntry(profile: V8CpuProfile, entry: AllocationsEntry, diagnose: Diagnose) {
+    const { attributes, dictionaries, gcEpochs, heapObjectMap } = entry;
+    const pid = profile._pid!;
+    const tid = profile._tid!;
+
+    if (attributes.ids === undefined) {
+        return;
     }
 
-    if (!allocationGcs) {
-        return allocationGcChunks;
+    const ids = decodeChunkVector(attributes.ids, Uint32Array);
+    const { order: idsOrder, gapIndex } = getNumericArrayOrder(ids);
+
+    if (idsOrder === 'unordered') {
+        diagnose('warn', 'Ignoring allocation data with unsorted IDs', { pid, tid });
+        return;
     }
 
-    // Consecutive ids let us calculate the GC array index directly from the id.
-    // Otherwise a map is needed (historically measured to be about 3x slower).
-    if (allocationIdsOrder === 'consecutive') {
-        const firstId = allocationIds[0];
-        const lastId = allocationIds[allocationIds.length - 1];
+    if (gapIndex !== -1) {
+        diagnoseAllocationIdGap(diagnose, ids, gapIndex, pid, tid);
+    }
 
-        for (const allocationGc of allocationGcChunks) {
-            for (const [key, gcIds] of Object.entries(allocationGc)) {
-                const gc = parseInt(key);
+    const contextInfo = typedVector(attributes.contextInfo, Uint32Array);
+    const types = typedVector(attributes.types, Uint32Array);
+    const spaces = typedVector(attributes.spaces, Uint32Array);
+    const codeTypes = typedVector(attributes.codeTypes, Uint32Array);
 
-                for (let i = 0; i < gcIds.length; i++) {
-                    const id = gcIds[i];
-                    if (id >= firstId && id <= lastId) {
-                        allocationGcs[id - firstId] = gc;
-                    }
-                }
-            }
+    profile._cpuproAllocationIds = ids;
+    profile._cpuproAllocationIdsOrder = idsOrder;
+    profile._cpuproAllocationSizes = typedVector(attributes.sizes, Uint32Array);
+    profile._cpuproAllocationScriptIds = typedVector(attributes.scriptIds, Uint32Array);
+    profile._cpuproAllocationLocations = typedVector(attributes.scriptOffsets, Int32Array);
+    profile._cpuproAllocationContextInfo = contextInfo;
+    profile._cpuproAllocationBuiltinNames = namesOf(contextInfo, dictionaries.builtins);
+    profile._cpuproAllocationVmStateNames = namesOf(contextInfo, dictionaries.vmStates);
+    profile._cpuproAllocationTypes = types;
+    profile._cpuproAllocationTypeNames = namesOf(types, dictionaries.types);
+    profile._cpuproAllocationSpaces = spaces;
+    profile._cpuproAllocationSpaceNames = namesOf(spaces, dictionaries.spaces);
+    profile._cpuproAllocationCodeType = codeTypes;
+    profile._cpuproAllocationCodeTypeNames = namesOf(codeTypes, dictionaries.codeTypes);
+
+    // GC attributes take the records of collections as lists of collected allocations by GC value and markers
+    // of births; a record of an unknown type has no GC value
+    const collectedByGc: AllocationIdsByGc = {};
+    const markers: AllocationGcEpoch[] = [];
+    let collected = false;
+
+    for (const { epoch, type, lastAllocationId, collectedAllocationIds } of gcEpochs) {
+        if (type === null) {
+            continue;
         }
-    } else {
-        const idToIndexMap = new Map<number, number>();
 
-        for (let index = 0; index < allocationIds.length; index++) {
-            idToIndexMap.set(allocationIds[index], index);
+        if (collectedAllocationIds !== null && collectedAllocationIds.length > 0) {
+            collectedByGc[epoch << 2 | type] = decodeChunkVector(collectedAllocationIds, Uint32Array);
+            collected = true;
         }
 
-        for (const allocationGc of allocationGcChunks) {
-            for (const [key, gcIds] of Object.entries(allocationGc)) {
-                const gc = parseInt(key);
-
-                for (let i = 0; i < gcIds.length; i++) {
-                    const index = idToIndexMap.get(gcIds[i]);
-                    if (index !== undefined) {
-                        allocationGcs[index] = gc;
-                    }
-                }
-            }
+        if (lastAllocationId !== null) {
+            markers.push({ epoch, type, lastAllocationId });
         }
     }
 
-    return undefined;
+    if (collected) {
+        profile._cpuproAllocationGcIds = [collectedByGc];
+    }
+
+    if (markers.length > 0) {
+        profile._cpuproAllocationGcEpochs = markers;
+    }
+
+    if (heapObjectMap !== undefined) {
+        profile._cpuproAllocationHeapObjectMap = {
+            allocationIds: decodeChunkVector(heapObjectMap.allocationIds, Uint32Array),
+            heapObjectIds: decodeChunkVector(heapObjectMap.heapObjectIds, Uint32Array)
+        };
+    }
+}
+
+function typedVector<Vector extends Int32Array | Uint32Array>(
+    vector: Vector | number[] | undefined,
+    VectorType: Parameters<typeof decodeChunkVector<Vector>>[1]
+) {
+    return vector !== undefined
+        ? decodeChunkVector(vector, VectorType)
+        : undefined;
+}
+
+// Names of the values of an attribute, given when the capture has values of it
+function namesOf(vector: Uint32Array | undefined, names: Record<number, string> | undefined) {
+    return vector !== undefined && vector.length > 0
+        ? names ?? {}
+        : undefined;
 }

@@ -18,7 +18,7 @@ function memlineOf(allocationIds: number[], pairs: [number, number][], consecuti
         firstAllocationId: consecutive
             ? allocationIds[0]
             : null,
-        allocationHeapObjectIds: {
+        allocationHeapObjectMap: {
             allocationIds: Uint32Array.from(pairs, pair => pair[0]),
             heapObjectIds: Uint32Array.from(pairs, pair => pair[1])
         }
@@ -62,7 +62,7 @@ test('pairs link nodes of odd and even IDs, and no node for an ID of none', () =
 });
 
 test('a memline without pairs links no objects', () => {
-    const memline = { ...memlineOf([10], [], true), allocationHeapObjectIds: null };
+    const memline = { ...memlineOf([10], [], true), allocationHeapObjectMap: null };
 
     assert.equal(linkHeapSnapshotAllocations(Uint32Array.of(1), memline), null);
 });

@@ -488,7 +488,7 @@ function linkThreadAllocations(heapSnapshot: HeapSnapshot) {
                 ? line as ProfileMemline
                 : null;
 
-            if (memline !== null && memline.allocationHeapObjectIds !== null) {
+            if (memline !== null && memline.allocationHeapObjectMap !== null) {
                 return linkHeapSnapshotAllocations(heapSnapshot.nodes.columns.id, memline);
             }
         }

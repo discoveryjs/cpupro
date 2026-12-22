@@ -8,6 +8,7 @@ import { createProfileSession } from '../profile-session.mjs';
 import { methods as ownershipMethods } from '../../jora/ownership.js';
 import { createProfile } from '../profile.mjs';
 import { createMemlineGcAttributes } from '../lines/memline-attributes.mjs';
+import { traceEventsToAllocations } from './chromium-trace-allocations.js';
 import type { V8CpuProfile } from '../types.js';
 import type { UniformCompilationRecord, UniformProfilingSession, UniformTraceEvent } from './types.js';
 
@@ -845,7 +846,7 @@ test('pairs of allocations and heap object IDs are concatenated in chunk order o
         pairsChunk(3, 1, [2], [45])
     ]);
 
-    assert.deepEqual(session.profiles[0]._cpuproAllocationHeapObjectIds, {
+    assert.deepEqual(session.profiles[0]._cpuproAllocationHeapObjectMap, {
         allocationIds: Uint32Array.of(3, 1, 2),
         heapObjectIds: Uint32Array.of(41, 43, 45)
     });
@@ -1129,33 +1130,20 @@ test.each([
         diagnostics: []
     }
 ])('GC attributes from lists of allocation ids by GC value equal those of GC values per allocation: $title', row => {
-    const extract = (gcVector: boolean) => {
-        const { diagnostics, diagnose } = createDiagnosticsCollector();
-        const chunks = row.gcIds.map(gcIds => ({ allocationGc: { ...gcIds } }));
+    const { diagnostics, diagnose } = createDiagnosticsCollector();
+    const chunks = row.gcIds.map(gcIds => ({ allocationGc: { ...gcIds } }));
 
-        chunks[0] = {
-            ...chunks[0],
-            allocationSamples: gcVector
-                ? { ids: row.ids, gc: row.ids.map(() => 0) }
-                : { ids: row.ids }
-        };
+    chunks[0] = { ...chunks[0], allocationSamples: { ids: row.ids } };
 
-        const profile = extractFromChromiumPerformanceProfile(captureEvents(chunks), diagnose).profiles[0];
+    const profile = extractFromChromiumPerformanceProfile(captureEvents(chunks), diagnose).profiles[0];
+    const ids = new Uint32Array(row.ids);
 
-        assert.equal(profile._cpuproAllocationIdsOrder, row.order);
-        assert.deepEqual(diagnosticEntries(diagnostics), row.diagnostics);
-
-        return profile;
-    };
-    const fromVector = extract(true);
-    const fromIds = extract(false);
-
-    assert.deepEqual(fromVector._cpuproAllocationGc, new Uint32Array(row.gc));
-    assert.equal(fromVector._cpuproAllocationGcIds, undefined);
-    assert.equal(fromIds._cpuproAllocationGc, undefined);
+    assert.equal(profile._cpuproAllocationIdsOrder, row.order);
+    assert.deepEqual(diagnosticEntries(diagnostics), row.diagnostics);
+    assert.equal(profile._cpuproAllocationGc, undefined);
     assert.deepEqual(
-        createMemlineGcAttributes(null, fromIds._cpuproAllocationGcIds!, fromIds._cpuproAllocationIds!, row.order),
-        createMemlineGcAttributes(fromVector._cpuproAllocationGc!, null, fromVector._cpuproAllocationIds!, row.order)
+        createMemlineGcAttributes(null, profile._cpuproAllocationGcIds!, profile._cpuproAllocationIds!, row.order),
+        createMemlineGcAttributes(new Uint32Array(row.gc), null, ids, row.order)
     );
 });
 
@@ -1399,8 +1387,7 @@ test.each([
             contextInfo: row.unsigned([0x80000000, 1]),
             types: row.unsigned([0xffffffff, 2]),
             spaces: row.unsigned([0x80000000, 3]),
-            codeTypes: row.unsigned([0x80000000, 4]),
-            gc: row.unsigned([0x80000001, 0])
+            codeTypes: row.unsigned([0x80000000, 4])
         },
         allocationGc: { 7: row.unsigned([0xffffffff]) }
     };
@@ -1421,7 +1408,7 @@ test.each([
         _cpuproAllocationSpaceNames: {},
         _cpuproAllocationCodeType: new Uint32Array([0x80000000, 4]),
         _cpuproAllocationCodeTypeNames: {},
-        _cpuproAllocationGc: new Uint32Array([0x80000001, 7])
+        _cpuproAllocationGcIds: [{ 7: new Uint32Array([0xffffffff]) }]
     });
 });
 
@@ -1437,7 +1424,6 @@ function allocationChunk(encode: VectorEncoding, ids: number[], i: number) {
             types: encode(ids.map(() => 0xffffffff - i)),
             spaces: encode(ids.map(() => i)),
             codeTypes: encode(ids.map(() => i)),
-            gc: encode(ids.map(() => 0)),
             builtinsDict: { [i]: 'builtin' + i },
             vmStatesDict: { [i]: 'state' + i },
             typesDict: { [0xffffffff - i]: 'type' + i },
@@ -1471,7 +1457,7 @@ test('allocation vectors and dictionaries of chunks are concatenated in chunk or
         _cpuproAllocationSpaceNames: { 0: 'space0', 1: 'space1', 2: 'space2' },
         _cpuproAllocationCodeType: new Uint32Array([0, 0, 1, 2, 2]),
         _cpuproAllocationCodeTypeNames: { 0: 'code0', 1: 'code1', 2: 'code2' },
-        _cpuproAllocationGc: new Uint32Array([5, 0, 9, 13, 0])
+        _cpuproAllocationGcIds: [{ 5: new Uint32Array([11]), 9: new Uint32Array([13]), 13: new Uint32Array([14]) }]
     });
 });
 
@@ -1629,7 +1615,7 @@ test('chunk vectors are decoded once in place, keeping dictionaries, so the trac
             _cpuproAllocationIdsOrder: 'consecutive',
             _cpuproAllocationTypes: new Uint32Array([1, 1, 1]),
             _cpuproAllocationTypeNames: { 1: 'OBJECT' },
-            _cpuproAllocationGcIds: [allocationGc]
+            _cpuproAllocationGcIds: [{ 5: new Uint32Array([2147483648]) }]
         });
         assert.deepEqual(first, { ids: new Uint32Array([]), types: new Uint32Array([]), typesDict });
         assert.deepEqual(second, { ids: new Uint32Array([2147483647]), types: new Uint32Array([1]) });
@@ -1763,6 +1749,31 @@ test('detached allocation vectors of several producer threads of an isolate are 
     assert.deepEqual(profile._cpuproAllocationGcIds, [{ 9: new Uint32Array([2]) }]);
 });
 
+// Vectors stored before they named the isolate are keyed by the pid and tid of the chunk events, while the chunks of
+// another thread name the isolate of the capture
+test('detached allocation vectors stored by the thread of chunks that name an isolate are taken by that thread', () => {
+    const { diagnostics, diagnose } = createDiagnosticsCollector();
+    const ids = new Int32Array([1, 2]);
+    const session = extractFromChromiumPerformanceProfile({
+        traceEvents: isolateCaptureEvents([]).concat(
+            profileChunk(1, 8, { isolate: 'target', allocationSamples: detachedAllocationSamples({ 1: 'OBJECT' }) }),
+            profileChunk(1, 8, { isolate: 'target', allocationGc: { 9: null } })
+        ),
+        metadata: {
+            allocationVectors: [
+                metadataVector(1, 8, 'allocationSamples.ids', ids),
+                metadataVector(1, 8, 'allocationSamples.types', new Int32Array([1, 1]))
+            ]
+        }
+    }, diagnose);
+    const profile = session.profiles[0];
+
+    assert.deepEqual(diagnosticEntries(diagnostics), []);
+    assert.equal((profile._cpuproAllocationIds as Uint32Array).buffer, ids.buffer);
+    assert.deepEqual(profile._cpuproAllocationTypes, new Uint32Array([1, 1]));
+    assert.deepEqual(profile._cpuproAllocationTypeNames, { 1: 'OBJECT' });
+});
+
 // Chunks of an isolate without allocationGc have no GC lists in metadata, as their segments give none
 test('detached allocation vectors of a producer of no GC lists give no GC lists', () => {
     const session = extractFromChromiumPerformanceProfile({
@@ -1775,6 +1786,76 @@ test('detached allocation vectors of a producer of no GC lists give no GC lists'
     });
 
     assert.equal(session.profiles[0]._cpuproAllocationGcIds, undefined);
+});
+
+// Collections of the chunks of another thread: the minor 4 is split between chunks and has no marker, as the minor 8;
+// the major 6 has a marker and no deaths
+function recordedAllocationChunks() {
+    return [
+        profileChunk(1, 8, {
+            allocationSamples: { ids: '[1,2]', sizes: [8, 16], types: [1, 2], typesDict: { 1: 'OBJECT' } },
+            allocationGcEpochs: [{ epoch: 3, type: 0, lastAllocationId: 0 }],
+            allocationGc: { [4 << 2 | 1]: '[1]' }
+        }),
+        profileChunk(1, 8, {
+            allocationSamples: { ids: [3], sizes: [24], types: [2], typesDict: { 2: 'STRING' } },
+            allocationGcEpochs: [{ epoch: 6, type: 2, lastAllocationId: 2 }],
+            allocationGc: { [4 << 2 | 1]: [2], [8 << 2 | 1]: [3] }
+        }),
+        profileChunk(1, 8, { allocationHeapObjectIds: { allocationIds: [3], heapObjectIds: '[41]' } })
+    ];
+}
+
+test('allocations of chunks are taken into an entry of their capture, a record per collection in epoch order', () => {
+    const [entry, ...rest] = traceEventsToAllocations(captureEvents([]).concat(recordedAllocationChunks()));
+
+    assert.deepEqual(rest, []);
+    assert.deepEqual(entry, {
+        isolate: null,
+        pid: 1,
+        tid: 2,
+        attributes: {
+            ids: new Uint32Array([1, 2, 3]),
+            sizes: new Uint32Array([8, 16, 24]),
+            types: new Uint32Array([1, 2, 2])
+        },
+        dictionaries: { types: { 1: 'OBJECT', 2: 'STRING' } },
+        gcEpochs: [
+            { epoch: 3, lastAllocationId: 0, type: 0, collectedAllocationIds: null },
+            { epoch: 4, lastAllocationId: null, type: 1, collectedAllocationIds: new Uint32Array([1, 2]) },
+            { epoch: 6, lastAllocationId: 2, type: 2, collectedAllocationIds: null },
+            { epoch: 8, lastAllocationId: null, type: 1, collectedAllocationIds: new Uint32Array([3]) }
+        ],
+        heapObjectMap: { allocationIds: new Uint32Array([3]), heapObjectIds: new Uint32Array([41]) }
+    });
+});
+
+test('allocations stored as entries in metadata, with vectors of numbers, publish what their chunks would', () => {
+    const fromChunks = extractFromChromiumPerformanceProfile(captureEvents([]).concat(recordedAllocationChunks()));
+    const traceEvents = captureEvents([]).concat(recordedAllocationChunks());
+    const entries = traceEventsToAllocations(traceEvents);
+    const allocations = JSON.parse(JSON.stringify(entries, (_, value) => ArrayBuffer.isView(value)
+        ? Array.from(value as Uint32Array)
+        : value));
+    const fromEntries = extractFromChromiumPerformanceProfile({
+        traceEvents: traceEvents.filter(event => event.name === 'Profile'),
+        metadata: { allocations }
+    });
+
+    assert.deepEqual(publishedAllocations(fromEntries.profiles[0]), publishedAllocations(fromChunks.profiles[0]));
+    assert.deepEqual(publishedAllocations(fromEntries.profiles[0]), {
+        _cpuproAllocationIds: new Uint32Array([1, 2, 3]),
+        _cpuproAllocationIdsOrder: 'consecutive',
+        _cpuproAllocationSizes: new Uint32Array([8, 16, 24]),
+        _cpuproAllocationTypes: new Uint32Array([1, 2, 2]),
+        _cpuproAllocationTypeNames: { 1: 'OBJECT', 2: 'STRING' },
+        _cpuproAllocationGcIds: [{ [4 << 2 | 1]: new Uint32Array([1, 2]), [8 << 2 | 1]: new Uint32Array([3]) }],
+        _cpuproAllocationGcEpochs: [
+            { epoch: 3, type: 0, lastAllocationId: 0 },
+            { epoch: 6, type: 2, lastAllocationId: 2 }
+        ],
+        _cpuproAllocationHeapObjectMap: { allocationIds: new Uint32Array([3]), heapObjectIds: new Uint32Array([41]) }
+    });
 });
 
 test('reports extraction problems to the provided diagnose instead of the console', () => {

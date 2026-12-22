@@ -165,9 +165,9 @@ const trace = {
                         types: [1, 2, 1, 2],
                         typesDict: { 1: 'STRING', 2: 'FIXED_ARRAY' },
                         spaces: [1, 1, 2, 2],
-                        spacesDict: { 1: 'new_space', 2: 'old_space' },
-                        gc: [0, 0, 1 << 2 | 1, 0]
-                    }
+                        spacesDict: { 1: 'new_space', 2: 'old_space' }
+                    },
+                    allocationGc: { [1 << 2 | 1]: [3] }
                 }
             }
         }
