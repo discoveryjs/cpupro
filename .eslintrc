@@ -19,6 +19,7 @@
     ],
     "ignorePatterns": [
         "app/views/misc/mode-regexp.js",
+        "app/encodings/*.min.js",
         "lib/tmp/jsonxl-snapshot9.js"
     ],
     "overrides": [
