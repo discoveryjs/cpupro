@@ -62,6 +62,16 @@ function publishedAllocations(profile: V8CpuProfile) {
     return published;
 }
 
+// The record of a collection of allocations from its GC value, with no marker of births
+function collectedRecord(gc: number, ids: number[]) {
+    return {
+        epoch: gc >>> 2,
+        type: gc & 3,
+        lastAllocationId: null,
+        collectedAllocationIds: new Uint32Array(ids)
+    };
+}
+
 function diagnosticEntries(diagnostics: ReturnType<typeof createDiagnosticsCollector>['diagnostics']) {
     return diagnostics.map(entry => [entry.message, entry.details]);
 }
@@ -1098,6 +1108,34 @@ test.each([
         diagnostics: []
     },
     {
+        title: 'a listed id of no allocation, of a lost chunk, with consecutive ids',
+        order: 'consecutive',
+        ids: [10, 11, 12],
+        gcIds: [{ 5: [10, 11, 13] }],
+        gc: [5, 5, 0],
+        diagnostics: []
+    },
+    {
+        title: 'a listed id of no allocation, of a lost chunk, with ascending ids',
+        order: 'ascending',
+        ids: [10, 12, 15],
+        gcIds: [{ 5: [10, 11, 12] }],
+        gc: [5, 5, 0],
+        diagnostics: [[
+            'Allocation ids are not consecutive',
+            {
+                pid: 1,
+                tid: 2,
+                index: 1,
+                id: 10,
+                nextId: 12,
+                nextIndex: -1,
+                length: 3,
+                lastId: 15
+            }
+        ]]
+    },
+    {
         title: 'a collection split between chunks',
         order: 'consecutive',
         ids: [10, 11, 12, 13],
@@ -1142,48 +1180,41 @@ test.each([
     assert.deepEqual(diagnosticEntries(diagnostics), row.diagnostics);
     assert.equal(profile._cpuproAllocationGc, undefined);
     assert.deepEqual(
-        createMemlineGcAttributes(null, profile._cpuproAllocationGcIds!, profile._cpuproAllocationIds!, row.order),
+        createMemlineGcAttributes(null, profile._cpuproAllocationGcEpochs!, profile._cpuproAllocationIds!, row.order),
         createMemlineGcAttributes(new Uint32Array(row.gc), null, ids, row.order)
     );
 });
 
 // Births: allocations 1-2 after the start of epoch 3, 3-4 after the minor collection 4, 5 after the major 5 and 6 after
 // the minor 6. 1 dies in 4 and 3 in 5, the first collections after their births; 2 dies in 5 and 5 in 7, each after
-// surviving one; 4 and 6 are alive. Without births, the type of a collection stands for the lifespan, so 3 is
-// long-lived by its major collection
+// surviving one; 4 and 6 are alive. Without births, the records are those of collections only and the type of
+// a collection stands for the lifespan, so 3 is long-lived by its major collection
 test.each([
     {
-        births: [
-            { epoch: 3, type: 0, lastAllocationId: 0 },
-            { epoch: 4, type: 1, lastAllocationId: 2 },
-            { epoch: 5, type: 2, lastAllocationId: 4 },
-            { epoch: 6, type: 1, lastAllocationId: 5 }
-        ],
+        title: 'records marking births',
+        records: [[3, 0, 0], [4, 1, 2], [5, 2, 4], [6, 1, 5], [7, 2, null]],
         lifespans: ['short-lived', 'long-lived', 'short-lived', 'alive', 'long-lived', 'alive'],
         epochs: ['minor 4', 'major 5', 'minor 6', 'major 7']
     },
     {
-        births: null,
+        title: 'records of collections only',
+        records: [[4, 1, null], [5, 2, null], [7, 2, null]],
         lifespans: ['short-lived', 'long-lived', 'long-lived', 'alive', 'long-lived', 'alive'],
         epochs: ['minor 4', 'major 5', 'unknown 6', 'major 7']
     }
-])('GC attributes of allocations take lifespans from births and deaths when births are given: $births', row => {
+])('GC attributes of allocations take lifespans from births and deaths when records mark births: $title', row => {
     const ids = [1, 2, 3, 4, 5, 6];
-    const minor4 = 4 << 2 | 1;
-    const major5 = 5 << 2 | 2;
-    const major7 = 7 << 2 | 2;
-    const gcIds = [{ [minor4]: Uint32Array.of(1), [major5]: Uint32Array.of(2, 3), [major7]: Uint32Array.of(5) }];
-    const gc = [minor4, major5, major5, 0, major7, 0];
-    const attributeOf = (lists: boolean) => lists
-        ? createMemlineGcAttributes(null, gcIds, ids, 'consecutive', row.births)
-        : createMemlineGcAttributes(gc, null, ids, 'consecutive', row.births);
+    const collected: Record<number, Uint32Array> = { 4: Uint32Array.of(1), 5: Uint32Array.of(2, 3), 7: Uint32Array.of(5) };
+    const records = row.records.map(([epoch, type, lastAllocationId]) => ({
+        epoch: epoch!,
+        type,
+        lastAllocationId,
+        collectedAllocationIds: collected[epoch!] ?? null
+    }));
+    const [lifespan, epoch] = createMemlineGcAttributes(null, records, ids, 'consecutive');
 
-    for (const lists of [true, false]) {
-        const [lifespan, epoch] = attributeOf(lists);
-
-        assert.deepEqual(ids.map((_, i) => lifespan.dict[lifespan.entries[lifespan.keys[i]]]), row.lifespans);
-        assert.deepEqual(epoch.dict.slice(1).map(entry => `${entry.type} ${entry.epoch}`), row.epochs);
-    }
+    assert.deepEqual(ids.map((_, i) => lifespan.dict[lifespan.entries[lifespan.keys[i]]]), row.lifespans);
+    assert.deepEqual(epoch.dict.slice(1).map(entry => `${entry.type} ${entry.epoch}`), row.epochs);
 });
 
 test.each([
@@ -1408,7 +1439,7 @@ test.each([
         _cpuproAllocationSpaceNames: {},
         _cpuproAllocationCodeType: new Uint32Array([0x80000000, 4]),
         _cpuproAllocationCodeTypeNames: {},
-        _cpuproAllocationGcIds: [{ 7: new Uint32Array([0xffffffff]) }]
+        _cpuproAllocationGcEpochs: [collectedRecord(7, [0xffffffff])]
     });
 });
 
@@ -1457,7 +1488,7 @@ test('allocation vectors and dictionaries of chunks are concatenated in chunk or
         _cpuproAllocationSpaceNames: { 0: 'space0', 1: 'space1', 2: 'space2' },
         _cpuproAllocationCodeType: new Uint32Array([0, 0, 1, 2, 2]),
         _cpuproAllocationCodeTypeNames: { 0: 'code0', 1: 'code1', 2: 'code2' },
-        _cpuproAllocationGcIds: [{ 5: new Uint32Array([11]), 9: new Uint32Array([13]), 13: new Uint32Array([14]) }]
+        _cpuproAllocationGcEpochs: [collectedRecord(5, [11]), collectedRecord(9, [13]), collectedRecord(13, [14])]
     });
 });
 
@@ -1476,7 +1507,7 @@ test('markers of birth epochs of chunks are published in chunk order, a chunk wi
         _cpuproAllocationIds: new Uint32Array([1, 2, 3]),
         _cpuproAllocationIdsOrder: 'consecutive',
         _cpuproAllocationSizes: new Uint32Array([8, 16, 24]),
-        _cpuproAllocationGcEpochs: [start, minor, major]
+        _cpuproAllocationGcEpochs: [start, minor, major].map(marker => ({ ...marker, collectedAllocationIds: null }))
     });
 });
 
@@ -1615,7 +1646,7 @@ test('chunk vectors are decoded once in place, keeping dictionaries, so the trac
             _cpuproAllocationIdsOrder: 'consecutive',
             _cpuproAllocationTypes: new Uint32Array([1, 1, 1]),
             _cpuproAllocationTypeNames: { 1: 'OBJECT' },
-            _cpuproAllocationGcIds: [{ 5: new Uint32Array([2147483648]) }]
+            _cpuproAllocationGcEpochs: [collectedRecord(5, [2147483648])]
         });
         assert.deepEqual(first, { ids: new Uint32Array([]), types: new Uint32Array([]), typesDict });
         assert.deepEqual(second, { ids: new Uint32Array([2147483647]), types: new Uint32Array([1]) });
@@ -1691,9 +1722,9 @@ test('allocation vectors of detached chunks are taken from metadata by producer 
         _cpuproAllocationLocations: new Int32Array([-1, 4, 5]),
         _cpuproAllocationTypes: new Uint32Array([1, 1, 1]),
         _cpuproAllocationTypeNames: { 1: 'OBJECT', 2: 'STRING' },
-        _cpuproAllocationGcIds: [{ 9: new Uint32Array([11]) }]
+        _cpuproAllocationGcEpochs: [collectedRecord(9, [11])]
     });
-    assert.equal(profile._cpuproAllocationGcIds![0][9].buffer, gcIds.buffer);
+    assert.equal(profile._cpuproAllocationGcEpochs![0].collectedAllocationIds!.buffer, gcIds.buffer);
 });
 
 // Chunks of producers in other processes are routed to the capture by its isolate
@@ -1746,7 +1777,7 @@ test('detached allocation vectors of several producer threads of an isolate are 
     const profile = session.profiles[0];
 
     assert.equal((profile._cpuproAllocationIds as Uint32Array).buffer, ids.buffer);
-    assert.deepEqual(profile._cpuproAllocationGcIds, [{ 9: new Uint32Array([2]) }]);
+    assert.deepEqual(profile._cpuproAllocationGcEpochs, [collectedRecord(9, [2])]);
 });
 
 // Vectors stored before they named the isolate are keyed by the pid and tid of the chunk events, while the chunks of
@@ -1785,7 +1816,7 @@ test('detached allocation vectors of a producer of no GC lists give no GC lists'
         }
     });
 
-    assert.equal(session.profiles[0]._cpuproAllocationGcIds, undefined);
+    assert.equal(session.profiles[0]._cpuproAllocationGcEpochs, undefined);
 });
 
 // Collections of the chunks of another thread: the minor 4 is split between chunks and has no marker, as the minor 8;
@@ -1849,10 +1880,11 @@ test('allocations stored as entries in metadata, with vectors of numbers, publis
         _cpuproAllocationSizes: new Uint32Array([8, 16, 24]),
         _cpuproAllocationTypes: new Uint32Array([1, 2, 2]),
         _cpuproAllocationTypeNames: { 1: 'OBJECT', 2: 'STRING' },
-        _cpuproAllocationGcIds: [{ [4 << 2 | 1]: new Uint32Array([1, 2]), [8 << 2 | 1]: new Uint32Array([3]) }],
         _cpuproAllocationGcEpochs: [
-            { epoch: 3, type: 0, lastAllocationId: 0 },
-            { epoch: 6, type: 2, lastAllocationId: 2 }
+            { epoch: 3, type: 0, lastAllocationId: 0, collectedAllocationIds: null },
+            collectedRecord(4 << 2 | 1, [1, 2]),
+            { epoch: 6, type: 2, lastAllocationId: 2, collectedAllocationIds: null },
+            collectedRecord(8 << 2 | 1, [3])
         ],
         _cpuproAllocationHeapObjectMap: { allocationIds: new Uint32Array([3]), heapObjectIds: new Uint32Array([41]) }
     });

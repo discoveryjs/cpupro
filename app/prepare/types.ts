@@ -18,14 +18,17 @@ export type AllocationIdVector = number[] | Uint32Array | Float64Array;
 export type AllocationSizeVector = number[] | Uint32Array;
 export type AllocationScriptIdVector = number[] | Uint32Array;
 export type AllocationGcVector = number[] | Uint32Array;
-export type AllocationIdsByGc = Record<string, Uint32Array>; // allocation ids by the GC value they take
-// A collection (or the start of a profile) after which allocations of IDs above lastAllocationId are born: epoch and
-// type are those of GC values (epoch << 2 | type), the type 0 for the start, 1 for a minor GC and 2 for a major one
+// A collection (or the start of a profile) and the allocations it collected: epoch and type are those of GC values
+// (epoch << 2 | type), the type 0 for the start, 1 for a minor GC and 2 for a major one, null when not given;
+// allocations of IDs above lastAllocationId are born after it, null when the record marks no births
 export type AllocationGcEpoch = {
     epoch: number;
-    type: number;
-    lastAllocationId: number;
+    type: number | null;
+    lastAllocationId: number | null;
+    collectedAllocationIds: Uint32Array | null; // in the recorder's order, empty or null when none was collected
 };
+// A record of a collection marking the births after it
+export type AllocationBirthMarker = AllocationGcEpoch & { lastAllocationId: number };
 export type AllocationTypeVector = number[] | Uint32Array;
 export type AllocationSpaceVector = number[] | Uint32Array;
 export type AllocationCodeTypeVector = number[] | Uint32Array;
@@ -74,8 +77,7 @@ export type V8CpuProfileCpuproExtensions = {
     _cpuproAllocationSizes?: AllocationSizeVector; // allocation sizes
     _cpuproAllocationScriptIds?: AllocationScriptIdVector; // allocation script ids in profile-local numeric domain
     _cpuproAllocationGc?: AllocationGcVector; // GC state (lower 2 bits) + epoch (upper bits)
-    _cpuproAllocationGcIds?: AllocationIdsByGc[]; // GC lists in order instead of _cpuproAllocationGc, unlisted take 0
-    _cpuproAllocationGcEpochs?: AllocationGcEpoch[]; // birth epochs of allocations, in the order of collections
+    _cpuproAllocationGcEpochs?: AllocationGcEpoch[]; // records of collections by epoch, instead of _cpuproAllocationGc
     _cpuproAllocationTypes?: AllocationTypeVector; // V8 map type IDs
     _cpuproAllocationTypeNames?: Record<number, string>; // human-readable type names
     _cpuproAllocationSpaces?: AllocationSpaceVector; // V8 map space IDs

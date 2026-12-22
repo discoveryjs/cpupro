@@ -10,7 +10,7 @@ import { TreeValueBounds } from '../computations/tree-node-bounds';
 import { Population, PopulationFiltered } from '../computations/population';
 import { Profile } from '../profile.mjs';
 import {
-    AllocationGcEpoch,
+    AllocationBirthMarker,
     AllocationHeapObjectMap,
     CpuProCallFrame,
     CpuProCategory,
@@ -110,7 +110,7 @@ export type AllocationBirthEpochs = {
     starts: Uint32Array; // per marker: the first allocation born after it
     ends: Uint32Array;   // per marker: the start of the next one, the end of the allocations after the last one
     groups: Uint32Array; // per marker: its index
-    dict: AllocationGcEpoch[];
+    dict: AllocationBirthMarker[];
     readonly values: Int32Array; // per allocation: the index of its marker, materialized when read
 };
 export type ProfileLineAllocationCompilationStageAttribute = {

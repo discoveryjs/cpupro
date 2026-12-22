@@ -102,10 +102,10 @@ test.each([
     }
 ])('runs of allocations by birth epochs, a run per marker, follow the last allocation IDs of markers: $title', async row => {
     const markers = [
-        { epoch: 3, type: 0, lastAllocationId: 9 },
-        { epoch: 4, type: 1, lastAllocationId: 11 },
-        { epoch: 5, type: 2, lastAllocationId: 11 },
-        { epoch: 6, type: 1, lastAllocationId: 13 }
+        { epoch: 3, type: 0, lastAllocationId: 9, collectedAllocationIds: null },
+        { epoch: 4, type: 1, lastAllocationId: 11, collectedAllocationIds: null },
+        { epoch: 5, type: 2, lastAllocationId: 11, collectedAllocationIds: null },
+        { epoch: 6, type: 1, lastAllocationId: 13, collectedAllocationIds: null }
     ];
     const line = await createAllocationMemline({
         _cpuproAllocationSizes: row.ids.map(() => 8),
@@ -118,7 +118,7 @@ test.each([
     assert.deepEqual([...births.starts], row.starts);
     assert.deepEqual([...births.ends], [...row.starts.slice(1), 6]);
     assert.deepEqual([...births.groups], [0, 1, 2, 3]);
-    assert.equal(births.dict, markers);
+    assert.deepEqual(births.dict, markers);
     assert.deepEqual([...births.values], row.values);
 });
 
@@ -207,20 +207,21 @@ test('code types of allocations take the types of their contexts for context inf
     assert.deepEqual(attribute!.keys, expected);
 });
 
-test('classes of allocations keep one lifespan implied by GC epochs from lists of traces', async () => {
-    // GC values of one collection number with different lifespans, and allocations of no list (alive)
+// The record of a collection of allocations, with no marker of births
+function collectedRecord(epoch: number, type: number, ids: number[]) {
+    return { epoch, type, lastAllocationId: null, collectedAllocationIds: Uint32Array.from(ids) };
+}
+
+test('classes of allocations keep one lifespan implied by GC epochs from records of traces', async () => {
+    // GC values of one collection number with different lifespans, and allocations of no collection (alive)
     const line = await createAllocationMemline({
         _cpuproAllocationIds: [1, 2, 3, 4, 5, 6],
         _cpuproAllocationIdsOrder: 'consecutive',
         _cpuproAllocationSizes: new Uint32Array([16, 16, 16, 16, 16, 16]),
-        _cpuproAllocationGcIds: [
-            {
-                [1 << 2 | 1]: new Uint32Array([1, 4])
-            },
-            {
-                [1 << 2 | 2]: new Uint32Array([2]),
-                [2 << 2 | 1]: new Uint32Array([5])
-            }
+        _cpuproAllocationGcEpochs: [
+            collectedRecord(1, 1, [1, 4]),
+            collectedRecord(1, 2, [2]),
+            collectedRecord(2, 1, [5])
         ]
     });
     const { ids, events, values } = line!.eventClasses;
@@ -244,14 +245,10 @@ test.each([
         _cpuproAllocationIds: [...row.ids],
         _cpuproAllocationIdsOrder: row.order,
         _cpuproAllocationSizes: new Uint32Array(row.ids.length).fill(16),
-        _cpuproAllocationGcIds: [
-            {
-                [1 << 2 | 1]: Uint32Array.from(row.lists[0]),
-                [2 << 2 | 2]: Uint32Array.from(row.lists[1])
-            },
-            {
-                [3 << 2 | 1]: Uint32Array.from(row.lists[2])
-            }
+        _cpuproAllocationGcEpochs: [
+            collectedRecord(1, 1, [...row.lists[0]]),
+            collectedRecord(2, 2, [...row.lists[1]]),
+            collectedRecord(3, 1, [...row.lists[2]])
         ]
     });
     const lifespan = line!.attributes.find(attribute => attribute.name === 'allocationLifespan')!;

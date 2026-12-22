@@ -20,8 +20,6 @@ import type {
     UniformTraceEvent
 } from './types.js';
 import type {
-    AllocationGcEpoch,
-    AllocationIdsByGc,
     AllocationIdVector,
     ColumnNumberVector,
     LineNumberVector,
@@ -1093,33 +1091,16 @@ function readAllocationsEntry(profile: V8CpuProfile, entry: AllocationsEntry, di
     profile._cpuproAllocationCodeType = codeTypes;
     profile._cpuproAllocationCodeTypeNames = namesOf(codeTypes, dictionaries.codeTypes);
 
-    // GC attributes take the records of collections as lists of collected allocations by GC value and markers
-    // of births; a record of an unknown type has no GC value
-    const collectedByGc: AllocationIdsByGc = {};
-    const markers: AllocationGcEpoch[] = [];
-    let collected = false;
-
-    for (const { epoch, type, lastAllocationId, collectedAllocationIds } of gcEpochs) {
-        if (type === null) {
-            continue;
-        }
-
-        if (collectedAllocationIds !== null && collectedAllocationIds.length > 0) {
-            collectedByGc[epoch << 2 | type] = decodeChunkVector(collectedAllocationIds, Uint32Array);
-            collected = true;
-        }
-
-        if (lastAllocationId !== null) {
-            markers.push({ epoch, type, lastAllocationId });
-        }
-    }
-
-    if (collected) {
-        profile._cpuproAllocationGcIds = [collectedByGc];
-    }
-
-    if (markers.length > 0) {
-        profile._cpuproAllocationGcEpochs = markers;
+    // The records of collections as they come, their collected allocation IDs taken into typed arrays
+    if (gcEpochs.length > 0) {
+        profile._cpuproAllocationGcEpochs = gcEpochs.map(record => ({
+            epoch: record.epoch,
+            type: record.type,
+            lastAllocationId: record.lastAllocationId,
+            collectedAllocationIds: record.collectedAllocationIds !== null
+                ? decodeChunkVector(record.collectedAllocationIds, Uint32Array)
+                : null
+        }));
     }
 
     if (heapObjectMap !== undefined) {

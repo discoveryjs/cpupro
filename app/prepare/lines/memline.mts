@@ -218,10 +218,9 @@ export async function createMemline(
         ),
         ...createMemlineGcAttributes(
             data._cpuproAllocationGc || null,
-            data._cpuproAllocationGcIds || null,
+            data._cpuproAllocationGcEpochs || null,
             _cpuproAllocationIds || null,
-            data._cpuproAllocationIdsOrder || null,
-            data._cpuproAllocationGcEpochs || null
+            data._cpuproAllocationIdsOrder || null
         ),
         createMemlineAllocationCodeTypeAttribute(
             data._cpuproAllocationCodeType || null,
