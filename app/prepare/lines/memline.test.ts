@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { createProfileFixture } from '../../../test/fixtures/profile.js';
+import { findAttribute } from '../../../test/fixtures/lines.js';
 import { createMemline } from './memline.mjs';
 import {
     createMemlineAllocationCodeTypeAttribute,
@@ -67,16 +68,17 @@ test('maps allocation attribute codes to dictionary indices of 1 byte without ch
         _cpuproAllocationSpaces: spaces,
         _cpuproAllocationSpaceNames: { 2: 'new_space', 4: 'old_space' }
     });
-    const attribute = (name: string) => line!.attributes.find(entry => entry.name === name)!;
+    const lifespan = findAttribute(line!, 'allocationLifespan');
+    const epoch = findAttribute(line!, 'allocationGcEpoch');
 
     assert.equal(line!.values.buffer, sizes.buffer);
-    assert.deepEqual(attribute('allocationType').keys, new Uint8Array([0, 0, 1]));
-    assert.deepEqual(attribute('allocationSpace').keys, new Uint8Array([0, 1, 0]));
-    assert.deepEqual(attribute('allocationGcEpoch').keys, new Uint8Array([0, 1, 2]));
-    assert.equal(attribute('allocationLifespan').keys, attribute('allocationGcEpoch').keys);
-    assert.deepEqual(entryValues(attribute('allocationLifespan')), [0, 2, 1]);
+    assert.deepEqual(findAttribute(line!, 'allocationType').keys, new Uint8Array([0, 0, 1]));
+    assert.deepEqual(findAttribute(line!, 'allocationSpace').keys, new Uint8Array([0, 1, 0]));
+    assert.deepEqual(epoch.keys, new Uint8Array([0, 1, 2]));
+    assert.equal(lifespan.keys, epoch.keys);
+    assert.deepEqual(entryValues(lifespan), [0, 2, 1]);
     // Queries read the dictionary indices of events, materialized from the keys
-    assert.deepEqual(attribute('allocationLifespan').values, new Uint8Array([0, 2, 1]));
+    assert.deepEqual(lifespan.values, new Uint8Array([0, 2, 1]));
     assert.deepEqual([...types], [7, 7, 9]);
     assert.deepEqual([...spaces], [2, 4, 2]);
     assert.deepEqual([...gc], [0, 1 << 2 | 2, 2 << 2 | 1]);
@@ -137,7 +139,7 @@ test('a memline takes the code types of allocations by their names and context i
         },
         _cpuproAllocationContextInfo: [0, 0, 0, 0, 0, 0x05]
     });
-    const attribute = line!.attributes.find(entry => entry.name === 'allocationCodeType')!;
+    const attribute = findAttribute(line!, 'allocationCodeType');
     const codeTypeName = (index: number) => attribute.dict[index];
 
     assert.deepEqual(
@@ -225,7 +227,7 @@ test('classes of allocations keep one lifespan implied by GC epochs from records
         ]
     });
     const { ids, events, values } = line!.eventClasses;
-    const lifespan = line!.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const lifespan = findAttribute(line!, 'allocationLifespan');
     const lifespans = entryValues(lifespan);
 
     assert.ok(values.has(lifespan.keys));
@@ -251,7 +253,7 @@ test.each([
             collectedRecord(3, 1, [...row.lists[2]])
         ]
     });
-    const lifespan = line!.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const lifespan = findAttribute(line!, 'allocationLifespan');
 
     assert.deepEqual(entryValues(lifespan), [1, 1, 2, 0, 1, 1]);
 });
