@@ -72,6 +72,14 @@ function collectedRecord(gc: number, ids: number[]) {
     };
 }
 
+// The record of a marker of births, with no collected allocations
+function markerRecord(marker: { epoch: number; type: number; lastAllocationId: number }) {
+    return {
+        ...marker,
+        collectedAllocationIds: null
+    };
+}
+
 function diagnosticEntries(diagnostics: ReturnType<typeof createDiagnosticsCollector>['diagnostics']) {
     return diagnostics.map(entry => [entry.message, entry.details]);
 }
@@ -1212,8 +1220,9 @@ test.each([
         collectedAllocationIds: collected[epoch!] ?? null
     }));
     const [lifespan, epoch] = createMemlineGcAttributes(null, records, ids, 'consecutive');
+    const lifespanName = (key: number) => lifespan.dict[lifespan.entries[key]];
 
-    assert.deepEqual(ids.map((_, i) => lifespan.dict[lifespan.entries[lifespan.keys[i]]]), row.lifespans);
+    assert.deepEqual(Array.from(lifespan.keys, lifespanName), row.lifespans);
     assert.deepEqual(epoch.dict.slice(1).map(entry => `${entry.type} ${entry.epoch}`), row.epochs);
 });
 
@@ -1507,7 +1516,7 @@ test('markers of birth epochs of chunks are published in chunk order, a chunk wi
         _cpuproAllocationIds: new Uint32Array([1, 2, 3]),
         _cpuproAllocationIdsOrder: 'consecutive',
         _cpuproAllocationSizes: new Uint32Array([8, 16, 24]),
-        _cpuproAllocationGcEpochs: [start, minor, major].map(marker => ({ ...marker, collectedAllocationIds: null }))
+        _cpuproAllocationGcEpochs: [start, minor, major].map(markerRecord)
     });
 });
 
@@ -1808,37 +1817,42 @@ test('detached allocation vectors stored by the thread of chunks that name an is
 // Chunks of an isolate without allocationGc have no GC lists in metadata, as their segments give none
 test('detached allocation vectors of a producer of no GC lists give no GC lists', () => {
     const session = extractFromChromiumPerformanceProfile({
-        traceEvents: isolateCaptureEvents([1]).map(event => event.args?.data?.allocationGc
-            ? { ...event, args: { data: { ...event.args.data, allocationGc: undefined } } }
-            : event),
+        traceEvents: isolateCaptureEvents([]).concat(
+            profileChunk(1, 2, { isolate: 'target', allocationSamples: detachedAllocationSamples({ 1: 'OBJECT' }) })
+        ),
         metadata: {
-            allocationVectors: [{ ...metadataVector(1, 2, 'allocationSamples.ids', new Int32Array([1, 2])), isolate: 'target' }]
+            allocationVectors: [
+                { ...metadataVector(1, 2, 'allocationSamples.ids', new Int32Array([1, 2])), isolate: 'target' }
+            ]
         }
     });
 
     assert.equal(session.profiles[0]._cpuproAllocationGcEpochs, undefined);
 });
 
-// Collections of the chunks of another thread: the minor 4 is split between chunks and has no marker, as the minor 8;
-// the major 6 has a marker and no deaths
-function recordedAllocationChunks() {
-    return [
+const startMarker = { epoch: 3, type: 0, lastAllocationId: 0 };
+const majorMarker = { epoch: 6, type: 2, lastAllocationId: 2 };
+
+// A capture with its allocations in chunks of another thread: the minor collection 4 is split between chunks and has
+// no marker, as the minor 8; the major 6 has a marker and no deaths
+function recordedAllocationEvents() {
+    return captureEvents([]).concat([
         profileChunk(1, 8, {
             allocationSamples: { ids: '[1,2]', sizes: [8, 16], types: [1, 2], typesDict: { 1: 'OBJECT' } },
-            allocationGcEpochs: [{ epoch: 3, type: 0, lastAllocationId: 0 }],
+            allocationGcEpochs: [startMarker],
             allocationGc: { [4 << 2 | 1]: '[1]' }
         }),
         profileChunk(1, 8, {
             allocationSamples: { ids: [3], sizes: [24], types: [2], typesDict: { 2: 'STRING' } },
-            allocationGcEpochs: [{ epoch: 6, type: 2, lastAllocationId: 2 }],
+            allocationGcEpochs: [majorMarker],
             allocationGc: { [4 << 2 | 1]: [2], [8 << 2 | 1]: [3] }
         }),
         profileChunk(1, 8, { allocationHeapObjectIds: { allocationIds: [3], heapObjectIds: '[41]' } })
-    ];
+    ]);
 }
 
 test('allocations of chunks are taken into an entry of their capture, a record per collection in epoch order', () => {
-    const [entry, ...rest] = traceEventsToAllocations(captureEvents([]).concat(recordedAllocationChunks()));
+    const [entry, ...rest] = traceEventsToAllocations(recordedAllocationEvents());
 
     assert.deepEqual(rest, []);
     assert.deepEqual(entry, {
@@ -1852,22 +1866,23 @@ test('allocations of chunks are taken into an entry of their capture, a record p
         },
         dictionaries: { types: { 1: 'OBJECT', 2: 'STRING' } },
         gcEpochs: [
-            { epoch: 3, lastAllocationId: 0, type: 0, collectedAllocationIds: null },
-            { epoch: 4, lastAllocationId: null, type: 1, collectedAllocationIds: new Uint32Array([1, 2]) },
-            { epoch: 6, lastAllocationId: 2, type: 2, collectedAllocationIds: null },
-            { epoch: 8, lastAllocationId: null, type: 1, collectedAllocationIds: new Uint32Array([3]) }
+            markerRecord(startMarker),
+            collectedRecord(4 << 2 | 1, [1, 2]),
+            markerRecord(majorMarker),
+            collectedRecord(8 << 2 | 1, [3])
         ],
         heapObjectMap: { allocationIds: new Uint32Array([3]), heapObjectIds: new Uint32Array([41]) }
     });
 });
 
 test('allocations stored as entries in metadata, with vectors of numbers, publish what their chunks would', () => {
-    const fromChunks = extractFromChromiumPerformanceProfile(captureEvents([]).concat(recordedAllocationChunks()));
-    const traceEvents = captureEvents([]).concat(recordedAllocationChunks());
-    const entries = traceEventsToAllocations(traceEvents);
-    const allocations = JSON.parse(JSON.stringify(entries, (_, value) => ArrayBuffer.isView(value)
+    // extraction decodes vectors of chunks in place, so the entries are taken from chunks of their own
+    const fromChunks = extractFromChromiumPerformanceProfile(recordedAllocationEvents());
+    const traceEvents = recordedAllocationEvents();
+    const numbersOfVectors = (_: string, value: unknown) => ArrayBuffer.isView(value)
         ? Array.from(value as Uint32Array)
-        : value));
+        : value;
+    const allocations = JSON.parse(JSON.stringify(traceEventsToAllocations(traceEvents), numbersOfVectors));
     const fromEntries = extractFromChromiumPerformanceProfile({
         traceEvents: traceEvents.filter(event => event.name === 'Profile'),
         metadata: { allocations }
@@ -1881,9 +1896,9 @@ test('allocations stored as entries in metadata, with vectors of numbers, publis
         _cpuproAllocationTypes: new Uint32Array([1, 2, 2]),
         _cpuproAllocationTypeNames: { 1: 'OBJECT', 2: 'STRING' },
         _cpuproAllocationGcEpochs: [
-            { epoch: 3, type: 0, lastAllocationId: 0, collectedAllocationIds: null },
+            markerRecord(startMarker),
             collectedRecord(4 << 2 | 1, [1, 2]),
-            { epoch: 6, type: 2, lastAllocationId: 2, collectedAllocationIds: null },
+            markerRecord(majorMarker),
             collectedRecord(8 << 2 | 1, [3])
         ],
         _cpuproAllocationHeapObjectMap: { allocationIds: new Uint32Array([3]), heapObjectIds: new Uint32Array([41]) }
