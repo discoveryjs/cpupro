@@ -1,20 +1,16 @@
 import assert from 'node:assert/strict';
-import { test, vi } from 'vitest';
+import { test } from 'vitest';
 import { Model } from '@discoveryjs/discovery/lib/main/model.js';
 import { createProfileFixture } from '../../../test/fixtures/profile.js';
 import { findViews } from '../../../test/helpers/view-config.js';
+import { importDefinitions } from '../../../test/helpers/discovery-definitions.js';
 import { createRootScope } from '../../jora/scope.js';
 import setup from '../../setup.mjs';
 
 type Mark = { kind: string; offset: number; value: unknown; prop: string };
 
-let view: unknown;
-vi.stubGlobal('discovery', { view: { define(name: string, config: unknown) {
-    assert.equal(name, 'call-frame-source');
-    view = config;
-} } });
-await import('./call-frame-source.js');
-vi.unstubAllGlobals();
+const views = await importDefinitions('view', () => import('./call-frame-source.js'));
+const view = views.get('call-frame-source');
 
 const sourceQuery = findViews(view, {})
     .find((config: { data?: unknown }) => typeof config.data === 'string' && config.data.includes('$sampleMarks'))

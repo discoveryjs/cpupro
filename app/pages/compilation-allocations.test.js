@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test, vi } from 'vitest';
+import { test } from 'vitest';
 import jora from 'jora';
 import { methods } from '../jora/index.mjs';
 import { createRootScope } from '../jora/scope.js';
@@ -7,19 +7,15 @@ import { createProfileFixture } from '../../test/fixtures/profile.js';
 import { createCompilationRecord, prepareCompilationRecords } from '../../test/fixtures/compilation.js';
 import { dictEntries, findBreakdown } from '../../test/fixtures/lines.js';
 import { findContent, findView, contentQuery, findColumn, propertyQuery } from '../../test/helpers/view-config.js';
+import { importDefinitions } from '../../test/helpers/discovery-definitions.js';
 import { prepareLineFilters } from '../prepare/lines/filters.js';
 import { completeCompilationSubjects } from '../prepare/preprocessing/script-compilation.js';
 import {
     createMemlineCompilationAttributes
 } from '../prepare/lines/memline-attributes.mjs';
 
-let page;
-vi.stubGlobal('discovery', { page: { define(name, config) {
-    assert.equal(name, 'compilations');
-    page = config;
-} } });
-await import('./compilations.js');
-vi.unstubAllGlobals();
+const pages = await importDefinitions('page', () => import('./compilations.js'));
+const page = pages.get('compilations');
 
 const query = jora.setup({ methods });
 

@@ -36,7 +36,7 @@ Tests sum numeric values with `sum(values)` and take deterministic pseudo-random
 
 A population aggregates events rather than its records under `setEventPass(population)` from `test/helpers/event-pass.ts`, an event filter accepting every event over values no event class classifies; tests of records compare both paths with it.
 
-Views, pages and workers that depend on Discovery or browser globals are evaluated with `evaluateModule(url, globals, binding?)` from `test/helpers/evaluate-module.ts`. It removes the module's import declarations, so a test supplies the imported bindings and globals explicitly.
+Views, pages and workers that depend on Discovery or browser globals are evaluated with `evaluateModule(url, globals, binding?)` from `test/helpers/evaluate-module.ts`. It removes the module's import declarations, so a test supplies the imported bindings and globals explicitly. A test that keeps the real imports of pages or views takes their configs from `importDefinitions(kind, importModules)` in `test/helpers/discovery-definitions.ts`: a map of the configs the modules define on `discovery.page` or `discovery.view`, by name. The `discovery` global exists only while they're imported, and stubs of other globals, such as the `navigator` of the setup, stay.
 
 Elements given to views come from `createElement(tagName, className?)` in `test/helpers/dom.js`: it records children, classes, styles set by `style.setProperty` and event listeners, which `dispatch(type, event)` calls. A view test adds only what its view reads beyond that, such as a layout width. `rangeCoverage(element)` reads the pads of the displayed range that `setRangeCoverage()` sets.
 

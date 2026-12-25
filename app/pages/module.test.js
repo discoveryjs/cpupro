@@ -7,19 +7,12 @@ import { createRootScope } from '../jora/scope.js';
 import { createScript } from '../prepare/preprocessing/scripts.js';
 import { parseScriptFixture } from '../../test/fixtures/scripts.js';
 import { findView } from '../../test/helpers/view-config.js';
+import { importDefinitions } from '../../test/helpers/discovery-definitions.js';
 
-const pages = {};
-vi.stubGlobal('discovery', { page: { define(name, config) {
-    pages[name] = config;
-} } });
-try {
-    await import('./module.js');
-} finally {
-    vi.unstubAllGlobals();
-}
+const pages = await importDefinitions('page', () => import('./module.js'));
 
 const query = jora.setup({ methods });
-const section = findView(pages.module, { view: 'expand', when: 'script' });
+const section = findView(pages.get('module'), { view: 'expand', when: 'script' });
 const parser = vi.spyOn(scriptFunctions, 'prepareScriptSources').mockResolvedValue(undefined);
 
 // A thread of a script and the original of its source map, which the thread doesn't list

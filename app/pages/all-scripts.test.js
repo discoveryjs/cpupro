@@ -9,17 +9,10 @@ import { prepareCompilationSubjects, processScriptCompilation } from '../prepare
 import { createCompilationRecord } from '../../test/fixtures/compilation.js';
 import { parseScriptFixture } from '../../test/fixtures/scripts.js';
 import { findContent, findView, contentQuery, findColumn } from '../../test/helpers/view-config.js';
+import { importDefinitions } from '../../test/helpers/discovery-definitions.js';
 
-let page;
-vi.stubGlobal('discovery', { page: { define(name, config) {
-    assert.equal(name, 'scripts');
-    page = config;
-} } });
-try {
-    await import('./all-scripts.js');
-} finally {
-    vi.unstubAllGlobals();
-}
+const pages = await importDefinitions('page', () => import('./all-scripts.js'));
+const page = pages.get('scripts');
 
 const query = jora.setup({ methods });
 // Byte sizes are compared unformatted

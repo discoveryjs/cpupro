@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test, vi } from 'vitest';
+import { test } from 'vitest';
 import jora from 'jora';
 import { methods } from '../jora/index.mjs';
 import { createProfileFixture, type ProfileFixtureOptions } from '../../test/fixtures/profile.js';
@@ -9,22 +9,16 @@ import { SetAttributeFilter } from '../prepare/computations/attribute-filter.js'
 import { processDisplayNames } from '../prepare/preprocessing/module-names.js';
 import type { ProfileLineType } from '../prepare/lines/types.js';
 import { sum } from '../../test/helpers/values.js';
+import { importDefinitions } from '../../test/helpers/discovery-definitions.js';
 
-const pages = new Map();
-const definePage = (name: string, config: object[]) => {
-    pages.set(name, config[0]);
-};
-
-vi.stubGlobal('discovery', { page: { define: definePage } });
-try {
+// The pages define their configs as arrays of one config
+const pages = await importDefinitions('page', async () => {
     await import('./all-packages.js');
     await import('./all-modules.js');
     await import('./all-call-frames.js');
     await import('./all-locations.js');
     await import('./all-owners.js');
-} finally {
-    vi.unstubAllGlobals();
-}
+}) as Map<string, object[]>;
 
 const query = jora.setup({ methods: { ...methods, marker: () => ({ href: '#' }) } });
 const updateView = { view: 'update-on-line-metrics-changes' };
@@ -53,7 +47,7 @@ async function openPage(name: string, type: ProfileLineType, kind: string, optio
         primaryProfile: profile,
         ...scopeContext(breakdown)
     };
-    const page = pages.get(name);
+    const [page] = pages.get(name)!;
     const contexts = enclosingContexts(page);
     const updateConfig = findView(page, updateView);
     const rowsConfig = findView(updateConfig, { view: 'context' });
@@ -120,7 +114,8 @@ test('all locations page of a breakdown without locations lists its call frames'
 
 test('all modules page names a module by its path in its package or its name, and filters by both', async () => {
     const { breakdown, context } = await openPage('modules', 'timeline', 'call-stack');
-    const [modulesContext, filterContext] = enclosingContexts(pages.get('modules'));
+    const [modulesPage] = pages.get('modules')!;
+    const [modulesContext, filterContext] = enclosingContexts(modulesPage);
     const module = breakdown.modules!.filtered.dict.entries[1].entry;
 
     // A module of an npm package is named with the name of its package, unlike its path in the package

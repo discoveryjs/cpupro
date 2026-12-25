@@ -1,18 +1,14 @@
 import assert from 'node:assert/strict';
-import { test, vi } from 'vitest';
+import { test } from 'vitest';
 import jora from 'jora';
 import { Model } from '@discoveryjs/discovery/lib/main/model.js';
 import { findView, propertyQuery } from '../../../test/helpers/view-config.js';
+import { importDefinitions } from '../../../test/helpers/discovery-definitions.js';
 
-const pages = new Map();
-
-vi.stubGlobal('discovery', { page: { define: (name: string, config: object) => pages.set(name, config) } });
-try {
+const pages = await importDefinitions('page', async () => {
     await import('../heap-snapshot.js');
     await import('../heap-object.js');
-} finally {
-    vi.unstubAllGlobals();
-}
+}) as Map<string, { data: string }>;
 
 const { heapObjectLink, heapSnapshotHoldersExpand } = await import('./heap-snapshot.js');
 const model = new Model();
@@ -27,7 +23,7 @@ test('the heap snapshot link of an entry page leads to the snapshot page', () =>
     const heapSnapshots = [{ name: 'first' }, { name: 'second' }];
 
     assert.equal(page, 'heap-snapshot');
-    assert.equal(jora(pages.get(page).data)({ heapSnapshots }, { id }), heapSnapshots[1]);
+    assert.equal(jora(pages.get(page)!.data)({ heapSnapshots }, { id }), heapSnapshots[1]);
 });
 
 // The link of an object leads to the page of the object of its id in the snapshot's heap
@@ -38,5 +34,5 @@ test('the link of a heap object leads to the object page', () => {
     const heapSnapshots = [{ nodes: { columns: { id: Float64Array.of(3, 7) } }, objects }];
 
     assert.equal(page, 'heap-object');
-    assert.equal(jora(pages.get(page).data)({ heapSnapshots }, { id }), objects[1]);
+    assert.equal(jora(pages.get(page)!.data)({ heapSnapshots }, { id }), objects[1]);
 });
