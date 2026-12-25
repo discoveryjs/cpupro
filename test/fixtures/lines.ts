@@ -44,6 +44,17 @@ export function findBreakdown(line: ProfileLine, kind: string) {
     return breakdown;
 }
 
+// The attribute of a line by its name
+export function findAttribute<Name extends ProfileLineAttribute['name']>(line: ProfileLine, name: Name) {
+    const attribute = line.attributes.find(entry => entry.name === name);
+
+    if (attribute === undefined) {
+        throw new Error('No attribute ' + name);
+    }
+
+    return attribute as Extract<ProfileLineAttribute, { name: Name }>;
+}
+
 // The context a page gives views and Jora methods for the scope of a breakdown, with a viewport requested when it's
 // given
 export function scopeContext(breakdown: ProfileLineBreakdown, viewport: Range | null = null) {

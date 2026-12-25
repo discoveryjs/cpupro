@@ -4,7 +4,7 @@ import { Population, PopulationFiltered } from '../prepare/computations/populati
 import { methods } from './samples.js';
 import { createAllocationBirthEpochs } from '../prepare/lines/memline-attributes.mjs';
 import { createLineFixture, createProfileFixture } from '../../test/fixtures/profile.js';
-import { allocationAttributes, scopeContext } from '../../test/fixtures/lines.js';
+import { allocationAttributes, findAttribute, scopeContext } from '../../test/fixtures/lines.js';
 import type { CompilationOwners } from '../prepare/lines/types.js';
 import type { CpuProCompilationSubject } from '../prepare/types.js';
 import { setEventPass } from '../../test/helpers/event-pass.js';
@@ -136,7 +136,7 @@ test.each([
 test('attribute totals are of the dictionary entries of the attribute in a population', async () => {
     const { profile } = await createProfileFixture(allocationAttributes);
     const line = profile.memline!;
-    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const lifespan = findAttribute(line, 'allocationLifespan');
     const totals = methods.attributeSampleTotals(lifespan, line.breakdowns[0].population);
 
     assert.deepEqual(totals.filter(entry => entry.count > 0), [
@@ -165,8 +165,8 @@ function tupleNames(rows: Record<string, unknown>[]) {
 test('tuple totals are of the tuples of entries of attributes, a row per tuple with allocations', async () => {
     const { profile } = await createProfileFixture(allocationAttributes);
     const line = profile.memline!;
-    const space = line.attributes.find(attribute => attribute.name === 'allocationSpace')!;
-    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const space = findAttribute(line, 'allocationSpace');
+    const lifespan = findAttribute(line, 'allocationLifespan');
     const rows = methods.allocationTupleTotals([space, lifespan], line.breakdowns[0].population);
 
     assert.deepEqual(tupleNames(rows), [
@@ -182,7 +182,7 @@ test('tuple totals are of the tuples of entries of attributes, a row per tuple w
 test('tuple totals by owner take the events of the runs of owners, their cuts, and the rest without an owner', async () => {
     const { profile } = await createProfileFixture(allocationAttributes);
     const line = profile.memline!;
-    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const lifespan = findAttribute(line, 'allocationLifespan');
     const population = line.breakdowns[0].populationFiltered;
     const subjects = [{ scriptId: 1, start: 0 }, { scriptId: 1, start: 20 }] as CpuProCompilationSubject[];
     const owners = {
@@ -216,10 +216,9 @@ test.each([
     const runs = methods.eventRuns([innermost, instant, inner, outer], profile[row.line]!)!;
 
     assert.deepEqual(runs.dict, [outer, inner, innermost]);
-    assert.deepEqual(
-        Array.from(runs.starts, (start, i) => [start, runs.ends[i], runs.dict[runs.groups[i]]]),
-        row.runs
-    );
+    const runOf = (start: number, i: number) => [start, runs.ends[i], runs.dict[runs.groups[i]]];
+
+    assert.deepEqual(Array.from(runs.starts, runOf), row.runs);
 });
 
 test('there are no event runs of allocations mapped to samples out of order', async () => {
@@ -234,7 +233,7 @@ test('there are no event runs of allocations mapped to samples out of order', as
 test('tuple totals by event runs take the event of the runs of allocations', async () => {
     const { profile } = await createProfileFixture(allocationAttributes);
     const line = profile.memline!;
-    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const lifespan = findAttribute(line, 'allocationLifespan');
     const runs = methods.eventRuns([outer, innermost], line)!;
 
     assert.deepEqual(methods.allocationTupleTotals([lifespan, runs], line.breakdowns[0].population), [
@@ -249,7 +248,7 @@ test('tuple totals by event runs take the event of the runs of allocations', asy
 test('tuple totals by birth epochs take the birth epoch of allocations', async () => {
     const { profile } = await createProfileFixture(allocationAttributes);
     const line = profile.memline!;
-    const lifespan = line.attributes.find(attribute => attribute.name === 'allocationLifespan')!;
+    const lifespan = findAttribute(line, 'allocationLifespan');
     const start = { epoch: 1, type: 0, lastAllocationId: 0 };
     const minor = { epoch: 2, type: 1, lastAllocationId: 2 };
     const births = createAllocationBirthEpochs([start, minor], Uint32Array.of(1, 2, 3, 4), 1)!;
