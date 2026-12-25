@@ -29,9 +29,10 @@ function memlineOf(allocationIds: number[], pairs: [number, number][], consecuti
 // links the object of its latest pair, allocations 11 and 15 link one object, allocation 99 isn't of the memline,
 // and object 70 is of no node
 test.each([
-    { consecutive: true, allocationIds: [10, 11, 12, 13, 14, 15] },
-    { consecutive: false, allocationIds: [10, 11, 12, 13, 14, 15] }
-])('objects link the allocations paired with their IDs, consecutive IDs: $consecutive', ({ consecutive, allocationIds }) => {
+    { consecutive: true },
+    { consecutive: false }
+])('objects link the allocations paired with their IDs, consecutive IDs: $consecutive', row => {
+    const allocationIds = [10, 11, 12, 13, 14, 15];
     const nodeIds = Uint32Array.of(1, 5, 9, 3, 7, 11);
     const memline = memlineOf(allocationIds, [
         [14, 11],
@@ -42,9 +43,10 @@ test.each([
         [15, 9],
         [13, 7],
         [10, 3]
-    ], consecutive);
+    ], row.consecutive);
     const links = linkHeapSnapshotAllocations(nodeIds, memline)!;
-    const pairs = Array.from(links.nodes, (node, link) => [nodeIds[node], allocationIds[links.allocations[link]]]);
+    const idsOfLink = (node: number, link: number) => [nodeIds[node], allocationIds[links.allocations[link]]];
+    const pairs = Array.from(links.nodes, idsOfLink);
 
     assert.deepEqual(Array.from(links.nodes), [2, 2, 3, 4, 5]);
     assert.deepEqual(pairs, [[9, 11], [9, 15], [3, 10], [7, 13], [11, 14]]);

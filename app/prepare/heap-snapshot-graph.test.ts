@@ -14,6 +14,8 @@ import { sequence } from '../../test/helpers/values.js';
 const WEAK = 6;
 const STRONG = 2;
 const UNHELD = 0;
+// A node held by itself has the holder of its index + 1, so holders from 2 on are of nodes other than the root
+const FIRST_HELD = 2;
 
 // A graph by the targets of every node's edges, each edge strong unless listed as weak by [source, target]
 function createGraph(targets: number[][], weak: [number, number][] = []) {
@@ -44,6 +46,31 @@ function createGraph(targets: number[][], weak: [number, number][] = []) {
         toNodes: new Uint32Array(toNodes),
         edgeTypes: new Uint8Array(edgeTypes)
     };
+}
+
+// The node every node is first reached from in a breadth-first walk of strong edges from the root, the root
+// from itself, or -1 for a node out of reach: the parents along the shortest paths from the root
+function breadthFirstParents(targets: number[][], edgeTypes: Uint8Array, firstEdges: Uint32Array) {
+    const parents = new Array<number>(targets.length).fill(-1);
+    const queue = [0];
+
+    parents[0] = 0;
+
+    for (let i = 0; i < queue.length; i++) {
+        const node = queue[i];
+
+        for (let j = 0; j < targets[node].length; j++) {
+            const target = targets[node][j];
+            const strong = edgeTypes[firstEdges[node] + j] !== WEAK;
+
+            if (strong && parents[target] === -1) {
+                parents[target] = node;
+                queue.push(target);
+            }
+        }
+    }
+
+    return parents;
 }
 
 // Nodes reached from the root by strong edges, not through the removed node; removing the root reaches none
@@ -245,9 +272,9 @@ function pathKeys(values: ReturnType<typeof inheritedValuesOf>, node: number) {
 test('first edges of nodes and owners of edges', () => {
     const { firstEdges } = createGraph([[1, 2], [2], [1, 0], []]);
 
-    assert.deepEqual(firstEdges, new Uint32Array([0, 2, 3, 5, 5]));
     const owner = (edge: number) => edgeOwner(firstEdges, edge);
 
+    assert.deepEqual(firstEdges, new Uint32Array([0, 2, 3, 5, 5]));
     assert.deepEqual([0, 1, 2, 3, 4].map(owner), [0, 0, 1, 2, 2]);
 });
 
@@ -259,13 +286,11 @@ test('the dominator tree takes strong edges, nodes out of reach retain themselve
     );
     const selfSizes = [1, 2, 4, 8, 16, 32, 64];
     const { dominators, retainedSizes } = computeDominatorTree(firstEdges, toNodes, edgeTypes, WEAK, selfSizes);
+    const { distances } = computeShortestPaths(firstEdges, toNodes, edgeTypes, WEAK, new Uint32Array(7), 1);
 
     assert.deepEqual(dominators, new Uint32Array([NO_NODE, 0, 0, 0, 3, 4, NO_NODE]));
     assert.deepEqual(retainedSizes, new Float64Array([63, 2, 4, 56, 48, 32, 64]));
-    assert.deepEqual(
-        computeShortestPaths(firstEdges, toNodes, edgeTypes, WEAK, new Uint32Array(7), 1).distances,
-        new Uint32Array([0, 1, 1, 2, 3, 4, NO_NODE])
-    );
+    assert.deepEqual(distances, new Uint32Array([0, 1, 1, 2, 3, 4, NO_NODE]));
 });
 
 test('the dominator tree of random graphs is the one by definition, a node retains the nodes it dominates', () => {
@@ -335,9 +360,8 @@ test('holders, groups and paths of nodes of random graphs are inherited along th
     }
 });
 
-// A node is via the holder of its nearest node held by a function (a holder from 2 on, the root's is 1) on its
-// shortest path from the root, the path of the first edges reaching nodes in a breadth-first order; holders via
-// shortest paths come with the distances
+// A node is via the holder of its nearest held node other than the root on its shortest path from the root, the path
+// of the first edges reaching nodes in a breadth-first order; holders via shortest paths come with the distances
 test('holders via shortest paths of nodes of random graphs come with their distances', () => {
     const graphs = randomGraphs();
 
@@ -349,31 +373,16 @@ test('holders via shortest paths of nodes of random graphs come with their dista
 
         computeDominatorTree(firstEdges, toNodes, edgeTypes, WEAK, selfSizes, inherited);
 
-        const { distances, viaHolders } = computeShortestPaths(firstEdges, toNodes, edgeTypes, WEAK, inherited.holders, 2);
-        const parents = new Array(nodeCount).fill(-1);
-        const queue = [0];
-
-        parents[0] = 0;
-
-        for (let q = 0; q < queue.length; q++) {
-            const node = queue[q];
-
-            for (let j = 0; j < targets[node].length; j++) {
-                const target = targets[node][j];
-
-                if (edgeTypes[firstEdges[node] + j] !== WEAK && parents[target] === -1) {
-                    parents[target] = node;
-                    queue.push(target);
-                }
-            }
-        }
+        const { holders } = inherited;
+        const { distances, viaHolders } = computeShortestPaths(firstEdges, toNodes, edgeTypes, WEAK, holders, FIRST_HELD);
+        const parents = breadthFirstParents(targets, edgeTypes, firstEdges);
 
         for (let node = 0; node < nodeCount; node++) {
             const reached = parents[node] !== -1;
             let via = node;
             let distance = 0;
 
-            while (via !== 0 && parents[via] !== -1 && inherited.holders[via] < 2) {
+            while (reached && via !== 0 && holders[via] < FIRST_HELD) {
                 via = parents[via];
             }
 
@@ -386,7 +395,7 @@ test('holders via shortest paths of nodes of random graphs come with their dista
                 : NO_NODE;
 
             assert.equal(distances[node], expectedDistance, `${name}, distance of node ${node}`);
-            assert.equal(viaHolders[node], inherited.holders[via], `${name}, via holder of node ${node}`);
+            assert.equal(viaHolders[node], holders[via], `${name}, via holder of node ${node}`);
         }
     }
 });

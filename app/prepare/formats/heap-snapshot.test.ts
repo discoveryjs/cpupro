@@ -193,6 +193,45 @@ function assertDecoded(decoded: HeapSnapshotColumns, json: JsonSnapshot) {
     }
 }
 
+// The standard form of a snapshot with its sections of numbers as typed arrays: Int32Array for values in i32 range,
+// Float64Array for others
+function typedSections(json: JsonSnapshot) {
+    const typed: Record<string, unknown> = { ...json };
+
+    for (const name of Object.keys(sectionFields)) {
+        const values = json[name] as number[] | undefined;
+        const fields = json.snapshot.meta[sectionFields[name]];
+
+        if (values === undefined || fields === undefined) {
+            continue;
+        }
+
+        const inInt32Range = values.every(value => value >= -0x80000000 && value <= 0x7FFFFFFF);
+
+        typed[name] = inInt32Range
+            ? Int32Array.from(values)
+            : Float64Array.from(values);
+    }
+
+    return typed as V8HeapSnapshot;
+}
+
+// The types of the columns of every section in the columns form, by section
+function columnTypes(snapshot: HeapSnapshotColumns) {
+    const types: Record<string, string[]> = {};
+    const typeName = (column: ArrayLike<number>) => column.constructor.name;
+
+    for (const name of Object.keys(sectionFields)) {
+        const table = snapshot[name] as Partial<HeapSnapshotTable> | undefined;
+
+        if (table?.columns !== undefined) {
+            types[name] = Object.values(table.columns).map(typeName);
+        }
+    }
+
+    return types;
+}
+
 test.each([
     { name: 'the current layout', layout: currentLayout },
     { name: 'the layout of allocation tracking', layout: trackingLayout }
@@ -207,21 +246,24 @@ test.each([
 });
 
 // A column of negative integers in i32 range is Int32Array, as V8 writes scope ids and element indices
-test('values out of u32 range make Int32Array columns in i32 range, Float64Array otherwise, enumerations take bytes', async () => {
+test('column types: bytes of enumerations, Int32Array of negatives in i32 range, Float64Array beyond', async () => {
     const json = currentLayout();
 
     json.scope_uses = [-2, 0, -3, 3000000000];
 
     const decoded = await decodeBytes(snapshotBytes(json), 7);
     const tracking = await decodeBytes(snapshotBytes(trackingLayout()), 7);
+    const scopes = decoded.scopes as HeapSnapshotTable;
+    const scopeUses = decoded.scope_uses as HeapSnapshotTable;
+    const samples = tracking.samples as HeapSnapshotTable;
 
     assert.deepEqual(decoded.nodes.columns.self_size, new Float64Array([0, 32, 5000000000]));
     assert.deepEqual(decoded.nodes.columns.type, new Uint8Array([9, 3, 3]));
     assert.deepEqual(decoded.edges.columns.to_node, new Uint32Array([1, 2, 2]));
-    assert.deepEqual((decoded.scopes as HeapSnapshotTable).columns.scope_id, new Int32Array([-1, 3]));
-    assert.deepEqual((decoded.scope_uses as HeapSnapshotTable).columns.declaring_scope_id, new Int32Array([-2, -3]));
-    assert.deepEqual((decoded.scope_uses as HeapSnapshotTable).columns.slot_index, new Uint32Array([0, 3000000000]));
-    assert.deepEqual((tracking.samples as HeapSnapshotTable).columns.timestamp_us, new Float64Array([0, 5000000000]));
+    assert.deepEqual(scopes.columns.scope_id, new Int32Array([-1, 3]));
+    assert.deepEqual(scopeUses.columns.declaring_scope_id, new Int32Array([-2, -3]));
+    assert.deepEqual(scopeUses.columns.slot_index, new Uint32Array([0, 3000000000]));
+    assert.deepEqual(samples.columns.timestamp_us, new Float64Array([0, 5000000000]));
 });
 
 test('values may be separated by white space, as older V8 versions wrote nodes by lines', async () => {
@@ -259,10 +301,12 @@ test('a snapshot of the running V8 matches its JSON, in both forms', async () =>
     }
 
     const bytes = Buffer.concat(chunks);
-    const json = JSON.parse(bytes.toString()) as JsonSnapshot;
+    const text = bytes.toString();
+    const json = JSON.parse(text) as JsonSnapshot;
 
     assertDecoded(await decodeBytes(bytes, 65536), json);
-    assertDecoded(heapSnapshotColumns(JSON.parse(bytes.toString())), json);
+    // a parse of its own, as the expected values are read from the JSON
+    assertDecoded(heapSnapshotColumns(JSON.parse(text)), json);
 });
 
 // The standard form, sections of numbers in a row as arrays or typed arrays and the strings as an array, takes
@@ -272,29 +316,17 @@ test.each([
     { name: 'the layout of allocation tracking', layout: trackingLayout }
 ])('sections of $name in the standard form take the columns form', async row => {
     const json = row.layout();
-    const decoded = await decodeBytes(snapshotBytes(json), 64);
-    const typed: Record<string, unknown> = { ...row.layout() };
-    const columnTypes = (snapshot: HeapSnapshotColumns) => Object.fromEntries(
-        Object.keys(sectionFields)
-            .filter(name => (snapshot[name] as Partial<HeapSnapshotTable> | undefined)?.columns !== undefined)
-            .map(name => [name, Object.values((snapshot[name] as HeapSnapshotTable).columns).map(c => c.constructor.name)])
-    );
+    const decodedTypes = columnTypes(await decodeBytes(snapshotBytes(json), 64));
+    const standardForms = [
+        row.layout() as V8HeapSnapshot,
+        typedSections(row.layout())
+    ];
 
-    for (const name of Object.keys(sectionFields)) {
-        const values = typed[name] as number[] | undefined;
-
-        if (values !== undefined && json.snapshot.meta[sectionFields[name]] !== undefined) {
-            typed[name] = values.every(value => value >= -0x80000000 && value <= 0x7FFFFFFF)
-                ? Int32Array.from(values)
-                : Float64Array.from(values);
-        }
-    }
-
-    for (const snapshot of [row.layout(), typed]) {
-        const columns = heapSnapshotColumns(snapshot as V8HeapSnapshot);
+    for (let i = 0; i < standardForms.length; i++) {
+        const columns = heapSnapshotColumns(standardForms[i]);
 
         assertDecoded(columns, json);
-        assert.deepEqual(columnTypes(columns), columnTypes(decoded));
+        assert.deepEqual(columnTypes(columns), decodedTypes);
     }
 });
 
@@ -321,15 +353,16 @@ test('an incomplete snapshot is rejected', async () => {
     );
 });
 
-// Chunks of an encoded snapshot are whole base64 texts of parts of one gzip stream, given as strings or as the bytes
-// of their text; the snapshot is the one of the stream's JSON
+// Chunks of an encoded snapshot are whole base64 texts of parts of one gzip stream; the snapshot is the one of
+// the stream's JSON
 test('a heap snapshot decoded from base64 chunks of one gzip stream', async () => {
     const snapshot = createHeapSnapshot([9, 1, 1, 0, 1, 0, 3, 2, 7, 16, 0, 0], [2, 2, 6], ['<dummy>', '', 'Foo']);
     const compressed = gzipSync(JSON.stringify(snapshot));
     const third = Math.ceil(compressed.length / 3);
-    const chunks = [0, 1, 2].map(i => compressed.subarray(i * third, (i + 1) * third).toString('base64'));
-    const decoded = await decodeHeapSnapshotChunks(chunks, 'gzip+base64');
+    const chunkOf = (i: number) => compressed.subarray(i * third, (i + 1) * third).toString('base64');
+    const decoded = await decodeHeapSnapshotChunks([0, 1, 2].map(chunkOf), 'gzip+base64');
+    const fooString = decoded.nodes.columns.name[1] as number;
 
     assert.deepEqual(Array.from(decoded.nodes.columns.id), [1, 7]);
-    assert.equal(decoded.strings.get(decoded.nodes.columns.name[1] as number), 'Foo');
+    assert.equal(decoded.strings.get(fooString), 'Foo');
 });
