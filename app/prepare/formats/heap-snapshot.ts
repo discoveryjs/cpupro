@@ -73,6 +73,15 @@ export type UniformHeapSnapshot = {
     targets: HeapSnapshotTarget[]; // the DevTools targets of the isolate, e.g. a frame or a worker
 };
 
+// A heap snapshot of trace metadata still encoded, as a recorder writes it: it takes the thread of its isolate as
+// a decoded one does, and is decoded once the trace is processed (decodeHeapSnapshot)
+export type EncodedHeapSnapshot = {
+    isolate: string;
+    targets: HeapSnapshotTarget[];
+    encoding: HeapSnapshotEncoding;
+    chunks: string[];
+};
+
 // A DevTools target of a snapshot's isolate
 export type HeapSnapshotTarget = {
     id?: string;
@@ -312,17 +321,18 @@ export function extractFromHeapSnapshot(data: V8HeapSnapshot): UniformHeapSnapsh
     };
 }
 
-// The heap snapshots of a trace object's metadata, normalized, each of an isolate, given decoded. A snapshot still
-// encoded, of a trace not converted, isn't decoded here
+// The heap snapshots of a trace object's metadata, each of an isolate: a snapshot given decoded is normalized,
+// a snapshot still encoded, of a trace not converted, is decoded once the trace is processed
 export function extractTraceHeapSnapshots(data: unknown, diagnose: Diagnose) {
     const { metadata } = data as { metadata?: { heapSnapshots?: unknown } };
     const metadataSnapshots: Partial<MetadataHeapSnapshot>[] = Array.isArray(metadata?.heapSnapshots)
         ? metadata.heapSnapshots
         : [];
-    const result: UniformHeapSnapshot[] = [];
+    const result: (UniformHeapSnapshot | EncodedHeapSnapshot)[] = [];
 
     for (const entry of metadataSnapshots) {
-        const { isolate, heapSnapshot } = entry;
+        const { isolate, heapSnapshot, encoding, chunks } = entry;
+        const targets = entry.targets ?? [];
 
         if (typeof isolate !== 'string') {
             diagnose('warn', 'Ignored a heap snapshot of trace metadata of no isolate');
@@ -330,14 +340,40 @@ export function extractTraceHeapSnapshots(data: unknown, diagnose: Diagnose) {
             result.push({
                 ...extractFromHeapSnapshot(heapSnapshot),
                 isolate,
-                targets: entry.targets ?? []
+                targets
             });
+        } else if (encoding !== undefined && Array.isArray(chunks)) {
+            result.push({ isolate, targets, encoding, chunks });
         } else {
-            diagnose('warn', 'Ignored a heap snapshot of trace metadata not decoded', { isolate, encoding: entry.encoding });
+            diagnose('warn', 'Ignored a heap snapshot of trace metadata of no snapshot or chunks', { isolate });
         }
     }
 
     return result;
+}
+
+export function isEncodedHeapSnapshot(heapSnapshot: UniformHeapSnapshot | EncodedHeapSnapshot): heapSnapshot is EncodedHeapSnapshot {
+    return 'chunks' in heapSnapshot;
+}
+
+// An encoded snapshot of a session decoded and normalized. A snapshot whose chunks fail to decode is null,
+// with a diagnostic
+export async function decodeHeapSnapshot(heapSnapshot: EncodedHeapSnapshot, diagnose: Diagnose) {
+    const { isolate, targets, encoding, chunks } = heapSnapshot;
+
+    try {
+        const decoded = await decodeHeapSnapshotChunks(chunks, encoding);
+
+        return {
+            ...extractFromHeapSnapshot(decoded),
+            isolate,
+            targets
+        };
+    } catch (error) {
+        diagnose('warn', 'Ignored a heap snapshot of trace metadata that failed to decode', { isolate, error: String(error) });
+
+        return null;
+    }
 }
 
 // The chunks of an encoded snapshot, each whole, as base64 strings. They are decoded one at a time into one gzip

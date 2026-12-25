@@ -1,6 +1,6 @@
 import { Dictionary } from './dictionary.js';
 import { Ownership, UniformProfile, UniformProfilingSession } from './formats/types.js';
-import type { UniformHeapSnapshot } from './formats/heap-snapshot.js';
+import type { EncodedHeapSnapshot, UniformHeapSnapshot } from './formats/heap-snapshot.js';
 import { CpuProProcess, CpuProSession, CpuProThread } from './types.js';
 import { createCompilationRecords } from './preprocessing/compilation-events.js';
 import { indexCompilationStages, prepareCompilationSubjects } from './preprocessing/script-compilation.js';
@@ -11,7 +11,7 @@ export type DatasetProfile = {
 };
 export type DatasetHeapSnapshot = {
     thread: CpuProThread;
-    heapSnapshot: UniformHeapSnapshot;
+    heapSnapshot: UniformHeapSnapshot | EncodedHeapSnapshot;
 };
 export type DatasetSession = {
     session: CpuProSession;

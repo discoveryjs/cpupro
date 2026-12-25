@@ -7,6 +7,7 @@ import { processDisplayNames } from './prepare/preprocessing/module-names.js';
 import { Dictionary } from './prepare/dictionary.js';
 import { createProfile, Profile } from './prepare/profile.mjs';
 import { HeapSnapshot } from './prepare/heap-snapshot.js';
+import { decodeHeapSnapshot, isEncodedHeapSnapshot } from './prepare/formats/heap-snapshot.js';
 import { ProfileLineType } from './prepare/lines/types.js';
 import { CpuProSession, CpuProThread } from './prepare/types.js';
 import { createProfileSession } from './prepare/profile-session.mjs';
@@ -183,7 +184,16 @@ export default (async function(input: unknown, { rejectData, markers, setWorkTit
 
         // process session heap snapshots if any
         for (let i = 0; i < sessionHeapSnapshots.length; i++) {
-            const { thread, heapSnapshot: heapSnapshotData } = sessionHeapSnapshots[i];
+            const { thread, heapSnapshot: entry } = sessionHeapSnapshots[i];
+            // A snapshot of a trace's metadata still encoded is decoded once the trace is processed
+            const heapSnapshotData = isEncodedHeapSnapshot(entry)
+                ? await runSessionTask('decode heap snapshot', () => decodeHeapSnapshot(entry, sessionDiagnose))
+                : entry;
+
+            if (heapSnapshotData === null) {
+                continue;
+            }
+
             const heapSnapshot = await HeapSnapshot.create(
                 heapSnapshotData,
                 thread,

@@ -533,9 +533,9 @@ function encodedHeapSnapshot(text: string, isolate: string) {
     };
 }
 
-// Heap snapshots in a trace's metadata, each of the isolate of its thread, are given decoded: a snapshot takes
-// the thread of its isolate whatever their order; a snapshot still encoded, of a trace not converted, is ignored
-// with a diagnostic
+// Heap snapshots in a trace's metadata, each of the isolate of its thread, given decoded or still encoded as
+// a recorder writes them: a snapshot takes the thread of its isolate whatever their order, an encoded one is decoded
+// once the trace is processed; chunks that fail to decode and an entry of no snapshot are ignored with a diagnostic
 test('heap snapshots of trace metadata take the threads of their isolates', async () => {
     const profileEvents = (tid: number, isolate: string) => {
         const base = { pid: 1, tid, ts: 100, ph: 'P', cat: 'profile', id: isolate };
@@ -554,8 +554,9 @@ test('heap snapshots of trace metadata take the threads of their isolates', asyn
         metadata: {
             heapSnapshots: [
                 await metadataHeapSnapshot(heapSnapshotText, 'worker'),
-                await metadataHeapSnapshot(locatedHeapSnapshotText, 'main'),
-                { isolate: 'main', encoding: 'gzip+base64', chunks: ['H4sI'] }
+                encodedHeapSnapshot(locatedHeapSnapshotText, 'main'),
+                { isolate: 'main', encoding: 'gzip+base64', chunks: ['bm90IGd6aXA='] },
+                { isolate: 'main' }
             ]
         }
     });
@@ -563,17 +564,22 @@ test('heap snapshots of trace metadata take the threads of their isolates', asyn
     const [worker, main] = data.heapSnapshots;
     const ignored = data.diagnostics
         .filter(diagnostic => diagnostic.message.startsWith('Ignored a heap snapshot of trace metadata'))
-        .map(diagnostic => diagnostic.details);
+        .map(diagnostic => diagnostic.message);
 
     assert.equal(data.heapSnapshots.length, 2);
     assert.equal(worker.thread, threadOf('worker'));
     assert.equal(main.thread, threadOf('main'));
     assert.deepEqual([worker.isolate, worker.targets], ['worker', [{ type: 'worker', url: 'worker.js' }]]);
+    assert.deepEqual([main.isolate, main.targets], ['main', [{ type: 'worker', url: 'main.js' }]]);
     assert.deepEqual(
         [worker.nodes.length, main.nodes.length],
         [JSON.parse(heapSnapshotText).snapshot.node_count, JSON.parse(locatedHeapSnapshotText).snapshot.node_count]
     );
-    assert.deepEqual(ignored, [{ isolate: 'main', encoding: 'gzip+base64' }]);
+    assert.equal(main.objects[1].name, 'Foo');
+    assert.deepEqual(ignored, [
+        'Ignored a heap snapshot of trace metadata of no snapshot or chunks',
+        'Ignored a heap snapshot of trace metadata that failed to decode'
+    ]);
 });
 
 // A trace is converted to typed arrays before it's written so: an encoded snapshot of its metadata takes its decoded
