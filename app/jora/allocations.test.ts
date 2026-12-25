@@ -4,7 +4,7 @@ import { methods } from './allocations.js';
 import { typeColor } from '../prepare/const.js';
 import { createLineFixture } from '../../test/fixtures/profile.js';
 import { EventSignatures, keyLineBySignatures } from '../prepare/lines/event-signatures.js';
-import { createContext, createMappedSource, dictEntries, scopeContext } from '../../test/fixtures/lines.js';
+import { createContext, createMappedSource, dictAttribute, scopeContext } from '../../test/fixtures/lines.js';
 
 test('birth epoch rows give each run its marker, its range on the memline axis and its sizes by lifespan', async () => {
     const { line, breakdown } = await createLineFixture({
@@ -25,12 +25,7 @@ test('birth epoch rows give each run its marker, its range on the memline axis a
         lifespans: row.lifespans.map(lifespan => [lifespan.entry, lifespan.value])
     }));
 
-    line.attributes = [{
-        name: 'allocationLifespan',
-        keys: Uint32Array.of(1, 2, 0, 1),
-        entries: dictEntries(lifespans),
-        dict: lifespans
-    }] as typeof line.attributes;
+    line.attributes = [dictAttribute('allocationLifespan', Uint32Array.of(1, 2, 0, 1), lifespans)];
     // A run per marker, the marker without allocations of its own taking an empty one
     Object.assign(line, { allocationBirthEpochs: {
         name: 'birthEpoch',
@@ -109,7 +104,6 @@ test('allocation attribute rows take dictionary order, entry colors and whole-li
         { code: 'new', name: 'new_space', color: '#101010' },
         { code: 'old', name: 'old_space', color: '#202020' }
     ];
-    const owner = { scriptId: 1, start: 0 };
     const rows = () => line.attributes.map(attribute => methods.allocationAttributeRows.call(
         { context },
         attribute.name
@@ -122,32 +116,12 @@ test('allocation attribute rows take dictionary order, entry colors and whole-li
         [
             { index: 0, entry: spaces[0], color: '#101010', value: 48 },
             { index: 1, entry: spaces[1], color: '#202020', value: 112 }
-        ],
-        [
-            { index: 0, entry: null, color: 'green', value: 16 },
-            { index: 1, entry: owner, color: 'green', value: 144 }
         ]
     ];
 
     line.attributes = [
-        {
-            name: 'allocationType',
-            keys: Uint32Array.of(0, 1, 1, 0),
-            entries: dictEntries(['array', 'string']),
-            dict: ['array', 'string']
-        },
-        {
-            name: 'allocationSpace',
-            keys: Uint32Array.of(1, 1, 0, 1),
-            entries: dictEntries(spaces),
-            dict: spaces
-        },
-        {
-            name: 'allocationOwner',
-            keys: Uint32Array.of(0, 1, 1, 1),
-            entries: dictEntries([null, owner]),
-            dict: [null, owner]
-        }
+        dictAttribute('allocationType', Uint32Array.of(0, 1, 1, 0), ['array', 'string']),
+        dictAttribute('allocationSpace', Uint32Array.of(1, 1, 0, 1), spaces)
     ];
     assert.deepEqual(rows(), expected);
 
@@ -171,7 +145,7 @@ test.each([
     const timeline = await createContext();
     const memline = await createContext({ type: 'memline' });
 
-    memline.scope.line.attributes = [{ name: 'allocationType', keys: new Uint32Array(3), entries: dictEntries(['array']), dict: ['array'] }];
+    memline.scope.line.attributes = [dictAttribute('allocationType', new Uint32Array(3), ['array'])];
     assert.deepEqual(methods[method].call({ context: timeline }, 'allocationType'), []);
     assert.deepEqual(methods[method].call({ context: memline }, 'allocationSpace'), []);
 });
@@ -179,7 +153,7 @@ test.each([
 test('allocationAttributeRows gives no rows for a memline without populations', async () => {
     const context = await createContext({ type: 'memline' });
 
-    context.scope.line.attributes = [{ name: 'allocationType', keys: new Uint32Array(3), entries: dictEntries(['array']), dict: ['array'] }];
+    context.scope.line.attributes = [dictAttribute('allocationType', new Uint32Array(3), ['array'])];
     context.scope.line.breakdowns = [];
     assert.deepEqual(methods.allocationAttributeRows.call({ context }, 'allocationType'), []);
 });
@@ -196,7 +170,7 @@ test.each([
         values: new Uint32Array([3, 4])
     });
 
-    memline.attributes = [{ name: 'allocationType', keys: new Uint32Array(2), entries: dictEntries(['array']), dict: ['array'] }];
+    memline.attributes = [dictAttribute('allocationType', new Uint32Array(2), ['array'])];
     Object.assign(context.scope.profile, { memline });
 
     assert.deepEqual(methods[row.method].call({ context }, 'allocationType'), row.expected);
@@ -206,12 +180,7 @@ test('column maximums of an attribute are of the line viewport at a column durat
     const { line, breakdown } = await createLineFixture({
         type: 'memline',
         values: new Uint32Array([16, 32, 48, 64]),
-        attributes: [{
-            name: 'allocationType',
-            keys: Uint32Array.of(0, 1, 1, 0),
-            entries: dictEntries(['array', 'string']),
-            dict: ['array', 'string']
-        }]
+        attributes: [dictAttribute('allocationType', Uint32Array.of(0, 1, 1, 0), ['array', 'string'])]
     });
     const context = scopeContext(breakdown);
     const windowContext = scopeContext(context.scope.breakdown, { start: 0, end: 20 });

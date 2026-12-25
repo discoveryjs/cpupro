@@ -1,5 +1,5 @@
 import type { Range } from '../../app/prepare/computations/coordinates.js';
-import type { ProfileLine, ProfileLineBreakdown } from '../../app/prepare/lines/types.js';
+import type { ProfileLine, ProfileLineAttribute, ProfileLineBreakdown } from '../../app/prepare/lines/types.js';
 import { createLineMapping } from '../../app/prepare/computations/line-mapping.js';
 import { createLineFixture, type ProfileFixtureOptions } from './profile.js';
 import { createRootScope, deriveScope } from '../../app/jora/scope.js';
@@ -16,6 +16,21 @@ export const allocationAttributes: ProfileFixtureOptions = {
 // Entries of attribute values that are the indices of their dictionary entries
 export function dictEntries(dict: unknown[]) {
     return Uint32Array.from(dict, (_, index) => index);
+}
+
+// An attribute of a line whose keys are the indices of its dictionary entries, without the values a line defines
+// for queries
+export function dictAttribute(
+    name: ProfileLineAttribute['name'],
+    keys: Uint8Array | Uint32Array,
+    dict: ProfileLineAttribute['dict']
+) {
+    return {
+        name,
+        keys,
+        entries: dictEntries(dict),
+        dict
+    } as ProfileLineAttribute;
 }
 
 // The breakdown of a line by its kind
