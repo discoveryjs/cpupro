@@ -6,13 +6,14 @@ import { methods } from '../jora/index.mjs';
 import { createRootScope } from '../jora/scope.js';
 import { createScript } from '../prepare/preprocessing/scripts.js';
 import { parseScriptFixture } from '../../test/fixtures/scripts.js';
-import { findView } from '../../test/helpers/view-config.js';
+import { contentQuery, findContent, findView } from '../../test/helpers/view-config.js';
 import { importDefinitions } from '../../test/helpers/discovery-definitions.js';
 
 const pages = await importDefinitions('page', () => import('./module.js'));
 
 const query = jora.setup({ methods });
 const section = findView(pages.get('module'), { view: 'expand', when: 'script' });
+const scriptEntry = query(section.data);
 const parser = vi.spyOn(scriptFunctions, 'prepareScriptSources').mockResolvedValue(undefined);
 
 // A thread of a script and the original of its source map, which the thread doesn't list
@@ -31,17 +32,18 @@ test('the script section of a module shows the entry of its script in the thread
     const { script, original, thread } = createThread();
     const context = { scope: createRootScope([], { thread }, null, null) };
 
-    assert.equal(query(section.data)({ script }, context), thread.scripts[0]);
-    assert.deepEqual(query(section.data)({ script: original }, context), { script: original, compilation: null });
+    assert.equal(scriptEntry({ script }, context), thread.scripts[0]);
+    assert.deepEqual(scriptEntry({ script: original }, context), { script: original, compilation: null });
 });
 
 test('the script of a module is parsed only when its section is expanded and summarized as on the scripts page', async () => {
     const { script, thread } = createThread();
     const context = { scope: createRootScope([], { thread }, null, null) };
-    const entry = query(section.data)({ script }, context);
+    const entry = scriptEntry({ script }, context);
+    const headerUrl = contentQuery(query, findContent(section.header, 'text:script.url'));
 
     parser.mockClear();
-    query(section.header[2].slice(5))(entry, context);
+    headerUrl(entry, context);
     assert.equal(parser.mock.calls.length, 0);
 
     const parsed = await query(section.content.data)(entry, context);

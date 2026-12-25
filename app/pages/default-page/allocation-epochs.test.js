@@ -4,20 +4,22 @@ import jora from 'jora';
 import { methods } from '../../jora/index.mjs';
 import { createLineFixture } from '../../../test/fixtures/profile.js';
 import { scopeContext } from '../../../test/fixtures/lines.js';
-import { findColumn, findView } from '../../../test/helpers/view-config.js';
+import { contentQuery, findColumn, findView } from '../../../test/helpers/view-config.js';
 import { allocationEpochs } from './allocation-epochs.js';
 
 const query = jora.setup({ methods });
 const table = findView(allocationEpochs, { view: 'table' });
 
 test('an epoch is named by the collection its allocations were born after', () => {
-    const label = query(findColumn(table, 'Born after').content.slice('text:'.length));
-
-    assert.deepEqual([
+    const label = contentQuery(query, findColumn(table, 'Born after').content);
+    const markers = [
         { type: 0, epoch: 10 },
         { type: 1, epoch: 11 },
         { type: 2, epoch: 12 }
-    ].map(marker => label({ marker })), ['start', 'minor #11', 'major #12']);
+    ];
+    const markerLabel = marker => label({ marker });
+
+    assert.deepEqual(markers.map(markerLabel), ['start', 'minor #11', 'major #12']);
 });
 
 test('selecting an epoch selects its range of the memline', async () => {
