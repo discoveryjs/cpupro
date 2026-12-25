@@ -3,6 +3,7 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { Population, PopulationFiltered } from './population.js';
 import { defineEventClassIds } from './population-filter.js';
 import { trackReads } from '../../../test/helpers/read-tracker.js';
+import { sequence } from '../../../test/helpers/values.js';
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -97,9 +98,8 @@ describe('PopulationFiltered', () => {
 
     test('interval and mask totals sum accepted events from records of parts and events of their pieces', () => {
         const eventCount = 5000;
-        const random = (seed: number) => () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32;
-        const next = random(7);
-        const kinds = Uint8Array.from({ length: eventCount }, () => Math.floor(next() * 3));
+        const random = sequence(7);
+        const kinds = Uint8Array.from({ length: eventCount }, () => random(3));
         const classes = defineEventClassIds({
             keys: kinds,
             keyClasses: Uint8Array.of(0, 1, 2),
@@ -107,7 +107,11 @@ describe('PopulationFiltered', () => {
             values: new Set([kinds])
         });
         const samples = Uint32Array.from({ length: eventCount }, (_, i) => Math.floor(i / 7) % 50);
-        const values = Uint32Array.from({ length: eventCount }, () => next() < 0.1 ? 0 : 1 + Math.floor(next() * 100));
+        // a tenth of events weigh nothing
+        const value = () => random(10) === 0
+            ? 0
+            : 1 + random(100);
+        const values = Uint32Array.from({ length: eventCount }, value);
         const population = new Population(samples, values, 50, undefined, classes);
         const viewport = new PopulationFiltered(population);
         const filtered = new PopulationFiltered(viewport);
@@ -126,7 +130,9 @@ describe('PopulationFiltered', () => {
             0, 1, 2, 3, 700, 701, partEvents[3], partEvents[3] + 1, partEvents[10], 2500, partEvents[40] - 1,
             partEvents[40], 4998, eventCount
         ])).sort();
-        const masks = Array.from({ length: 34 }, (_, k) => Uint8Array.from({ length: 51 }, (_, sample) => sample % (k + 1) === 0 ? 1 : 0));
+        // a mask of every (k + 1)-th sample, the sink included
+        const maskOf = (_: unknown, k: number) => Uint8Array.from({ length: 51 }, (_, sample) => sample % (k + 1) === 0 ? 1 : 0);
+        const masks = Array.from({ length: 34 }, maskOf);
         const verify = () => {
             const totals = filtered.intervalTotals(starts, ends);
             const maskTotals = filtered.maskIntervalTotals(bounds, masks);
@@ -181,15 +187,31 @@ describe('PopulationFiltered', () => {
         filtered.resetRange();
 
         // Acceptance by classes (records of parts), by samples, and with ranges cutting edge events
-        filtered.filter.set({ key: 'kinds', domain: 'event', size: eventCount, values: kinds, accepts: Uint8Array.of(1, 0, 1) });
+        filtered.filter.set({
+            key: 'kinds',
+            domain: 'event',
+            size: eventCount,
+            values: kinds,
+            accepts: Uint8Array.of(1, 0, 1)
+        });
         verify();
-        viewport.filter.set({ key: 'samples', domain: 'sample', size: 50, accepts: sampleAccepts });
+        viewport.filter.set({
+            key: 'samples',
+            domain: 'sample',
+            size: 50,
+            accepts: sampleAccepts
+        });
         verify();
         filtered.setRanges([{ start: 1000.5, end: 30000.5 }, { start: 100000.25, end: 200000.75 }]);
         verify();
 
         // A filter over values that classes don't keep reads compiled destinations
-        filtered.filter.set({ key: 'events', domain: 'event', size: eventCount, accepts: Uint8Array.from({ length: eventCount }, (_, i) => i % 5 === 0 ? 0 : 1) });
+        filtered.filter.set({
+            key: 'events',
+            domain: 'event',
+            size: eventCount,
+            accepts: Uint8Array.from({ length: eventCount }, (_, i) => i % 5 === 0 ? 0 : 1)
+        });
         verify();
         filtered.destroy();
         viewport.destroy();
