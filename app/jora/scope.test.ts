@@ -3,6 +3,7 @@ import { test } from 'vitest';
 import jora from 'jora';
 import { createProfileFixture, createSessionFixture } from '../../test/fixtures/profile.js';
 import { allocationAttributes } from '../../test/fixtures/lines.js';
+import { sum } from '../../test/helpers/values.js';
 import type { SetAttributeFilter } from '../prepare/computations/attribute-filter.js';
 import { createRootScope, deriveScope, missingScopeElement, methods, type Scope } from './scope.js';
 import { lineViewport, methods as viewportMethods } from './viewport.js';
@@ -210,11 +211,6 @@ test('a view derives the scope of its content in a context query, the key takes 
     assert.equal(context.scope.line, first.timeline);
 });
 
-// Sum of the values of the events a population accepts
-function acceptedTotal(population: { samplesTotal: Float64Array }) {
-    return population.samplesTotal.reduce((sum, value) => sum + value, 0);
-}
-
 // Allocations of 16, 32, 48 and 64 bytes, events 0 and 2 are alive
 test('filters make the breakdown of a scope of the events they accept, apart from the shared filters', async () => {
     const { profile } = await createProfileFixture(allocationAttributes);
@@ -229,15 +225,18 @@ test('filters make the breakdown of a scope of the events they accept, apart fro
     const restricted = alive.breakdown!;
 
     assert.deepEqual(alive.requests.filters, { allocationLifespan: ['alive'] });
+    // read again, the breakdown is the one made for the filters
     assert.equal(alive.breakdown, restricted);
-    assert.ok(restricted !== shared && restricted.kind === shared.kind && restricted.line === shared.line);
-    assert.equal(acceptedTotal(restricted.populationFiltered), 64);
+    assert.notEqual(restricted, shared);
+    assert.equal(restricted.kind, shared.kind);
+    assert.equal(restricted.line, shared.line);
+    assert.equal(sum(restricted.populationFiltered.samplesTotal), 64);
     assert.equal(restricted.callFrames!.all, shared.callFrames!.all);
 
     const selfValues = Array.from(restricted.callFrames!.filtered.dict.selfValues);
 
     assert.equal(sharedChanges, 0);
-    assert.equal(acceptedTotal(shared.populationFiltered), 160);
+    assert.equal(sum(shared.populationFiltered.samplesTotal), 160);
 
     // The same filter shared with views gives the same metrics
     (profile.memline!.filters.get('allocationLifespan') as SetAttributeFilter).setSelection('include', ['alive']);
@@ -250,15 +249,14 @@ test('filters are kept for the line, merged by key, dropped by null, and name fi
     const alive = deriveScope(root, { filters: { allocationLifespan: ['alive'] } });
     const both = deriveScope(alive, { filters: { category: ['script'] } });
     const callStacks = deriveScope(alive, { breakdown: 'call-stack' });
-
-    assert.deepEqual(both.requests.filters, { allocationLifespan: ['alive'], category: ['script'] });
     const withoutCategory = deriveScope(both, { filters: { category: null } });
 
+    assert.deepEqual(both.requests.filters, { allocationLifespan: ['alive'], category: ['script'] });
     assert.deepEqual(withoutCategory.requests.filters, { allocationLifespan: ['alive'] });
     assert.equal(deriveScope(both, { filters: null }).breakdown, root.breakdown);
     // Another breakdown of the line is filtered alike, another line has filters of its own
     assert.equal(callStacks.breakdown!.kind, 'call-stack');
-    assert.equal(acceptedTotal(callStacks.breakdown!.populationFiltered), 64);
+    assert.equal(sum(callStacks.breakdown!.populationFiltered.samplesTotal), 64);
     assert.equal(deriveScope(alive, { line: 'timeline' }).requests.filters, null);
     assert.throws(() => deriveScope(root, { filters: { unknown: ['x'] } }).breakdown, /No filter unknown/);
 });
@@ -273,17 +271,16 @@ test('a range makes the breakdown of a scope of the events of a line within inte
     const inInner: Scope = query('scope({ range: $ })')(inner, { scope: root });
     const aliveInInner = deriveScope(inInner, { filters: { allocationLifespan: ['alive'] } });
     const timelineInInner = deriveScope(inInner, { line: 'timeline', breakdown: 'call-stack' });
-
-    assert.deepEqual(inInner.requests.range, [inner]);
-    assert.equal(acceptedTotal(inInner.breakdown!.populationFiltered), 80);
-    assert.equal(acceptedTotal(aliveInInner.breakdown!.populationFiltered), 48);
-    // Intervals of time are of the session's clock, another line takes its own events within them
-    assert.equal(acceptedTotal(timelineInInner.breakdown!.populationFiltered), 10);
     const inOuter = deriveScope(inInner, { range: [{ tm: 10, duration: 30 }] });
 
-    assert.equal(acceptedTotal(inOuter.breakdown!.populationFiltered), 160);
+    assert.deepEqual(inInner.requests.range, [inner]);
+    assert.equal(sum(inInner.breakdown!.populationFiltered.samplesTotal), 80);
+    assert.equal(sum(aliveInInner.breakdown!.populationFiltered.samplesTotal), 48);
+    // Intervals of time are of the session's clock, another line takes its own events within them
+    assert.equal(sum(timelineInInner.breakdown!.populationFiltered.samplesTotal), 10);
+    assert.equal(sum(inOuter.breakdown!.populationFiltered.samplesTotal), 160);
     assert.equal(deriveScope(inInner, { range: null }).breakdown, root.breakdown);
-    assert.equal(acceptedTotal(root.breakdown!.populationFiltered), 160);
+    assert.equal(sum(root.breakdown!.populationFiltered.samplesTotal), 160);
 
     // Allocations mapped to samples out of order have no intervals of events
     profile.memline!.mappings.timeline.nondecreasing = false;
